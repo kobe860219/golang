@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 24 · 設定與可觀測性 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-24">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 24</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-23.html">← Day 23</a>
+      <a href="day-25.html">Day 25 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 24 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">設定與可觀測性</h1>
+    <p class="lede reveal">讓問題在 log 裡查得到——<b>環境別設定</b>、secrets 不入庫、<b>slog 結構化日誌</b>豐富化，以及 <b>request id middleware</b> 串起整條請求鏈。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">config</span>
+      <span class="chip">secrets</span>
+      <span class="chip">slog</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用<b>環境變數</b>做 12-factor 設定：config struct 從 env 載入，附預設值與必要欄位驗證。</li>
+      <li>說清楚 secrets 管理原則：<code>JWT_SECRET</code>、DSN 等不進 git，只走 env 或 secret manager。</li>
+      <li>用 <code>log/slog</code> 設定 JSON handler，用 <code>slog.With</code> 附加 <code>service</code>、<code>env</code> 等固定欄位，依環境切換 log level。</li>
+      <li>寫 request id middleware，產生／讀取 <code>X-Request-ID</code>，放進 context，讓每條 slog 記錄自動帶上 id。</li>
+      <li>實作 <code>/healthz</code> 端點，回傳服務狀態與 DB ping 結果，供負載均衡器探活。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 生態靠第三方套件拼出設定與日誌；Go 1.21+ 的標準庫已涵蓋結構化日誌，設定慣用 env + 自定義 struct。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>python-dotenv / pydantic-settings</code><small>從 .env 載入並做型別轉換</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>os.Getenv + config struct</code><small>dev 用 .env（godotenv），正式環境直接注入 env</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>logging.getLogger(__name__)</code><small>標準 logging + contextvars</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>slog.With("service","orders",...)</code><small>log/slog（Go 1.21 標準庫），結構化輸出</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>correlation_id middleware（starlette-context 等）</code><small>從 header 取 id 放進 contextvars</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>func RequestIDMiddleware(next http.Handler) http.Handler</code><small>產生 UUID，放 context，slog 每條記錄帶上</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>Config Struct：從 env 載入，集中驗證</h3>
+      <p>把所有設定集中在一個 <code>Config</code> struct，啟動時一次性讀取並驗證。後續程式只依賴 struct，不直接呼叫 <code>os.Getenv</code>——好處是測試時可直接替換 struct，不需要 patch 環境。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">config/config.go</span></div>
+<pre><span class="k">package</span> config
+
+<span class="k">import</span> (
+    <span class="s">"fmt"</span>
+    <span class="s">"os"</span>
+    <span class="s">"strconv"</span>
+)
+
+<span class="k">type</span> <span class="t">Config</span> <span class="k">struct</span> {
+    Env        <span class="t">string</span> <span class="c">// "dev" | "staging" | "prod"</span>
+    Port       <span class="t">int</span>
+    DSN        <span class="t">string</span> <span class="c">// SQLite 檔案路徑 或 postgres DSN</span>
+    JWTSecret  <span class="t">string</span>
+    LogLevel   <span class="t">string</span> <span class="c">// "debug" | "info" | "warn" | "error"</span>
+}
+
+<span class="k">func</span> <span class="m">Load</span>() (<span class="t">Config</span>, <span class="t">error</span>) {
+    port, err := strconv.<span class="m">Atoi</span>(<span class="m">getEnv</span>(<span class="s">"PORT"</span>, <span class="s">"8080"</span>))
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="t">Config</span>{}, fmt.<span class="m">Errorf</span>(<span class="s">"invalid PORT: %w"</span>, err)
+    }
+
+    cfg := <span class="t">Config</span>{
+        Env:       <span class="m">getEnv</span>(<span class="s">"APP_ENV"</span>, <span class="s">"dev"</span>),
+        Port:      port,
+        DSN:       <span class="m">getEnv</span>(<span class="s">"DATABASE_DSN"</span>, <span class="s">"./orders.db"</span>),
+        JWTSecret: os.<span class="m">Getenv</span>(<span class="s">"JWT_SECRET"</span>),
+        LogLevel:  <span class="m">getEnv</span>(<span class="s">"LOG_LEVEL"</span>, <span class="s">"info"</span>),
+    }
+
+    <span class="c">// 必要欄位驗證：secrets 不能為空</span>
+    <span class="k">if</span> cfg.JWTSecret == <span class="s">""</span> {
+        <span class="k">return</span> <span class="t">Config</span>{}, fmt.<span class="m">Errorf</span>(<span class="s">"JWT_SECRET is required"</span>)
+    }
+    <span class="k">return</span> cfg, <span class="k">nil</span>
+}
+
+<span class="k">func</span> <span class="m">getEnv</span>(key, defaultVal <span class="t">string</span>) <span class="t">string</span> {
+    <span class="k">if</span> v := os.<span class="m">Getenv</span>(key); v != <span class="s">""</span> {
+        <span class="k">return</span> v
+    }
+    <span class="k">return</span> defaultVal
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ .env 只用於開發</div>
+        <p>本機開發可用 <code>github.com/joho/godotenv</code>，在 <code>main</code> 最開頭呼叫 <code>godotenv.Load()</code> 讀入 <code>.env</code>。<b>把 <code>.env</code> 加進 <code>.gitignore</code></b>——正式與 CI 環境直接注入環境變數，不依賴 .env 檔案。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>slog 豐富化：JSON handler + 固定欄位</h3>
+      <p>Go 1.21 標準庫 <code>log/slog</code> 支援結構化輸出。生產環境用 <code>slog.NewJSONHandler</code>，開發環境用 <code>slog.NewTextHandler</code>（可讀性高）。用 <code>slog.New(...).With(...)</code> 附加固定欄位，讓每條 log 都帶上 <code>service</code>、<code>env</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">logger/logger.go</span></div>
+<pre><span class="k">package</span> logger
+
+<span class="k">import</span> (
+    <span class="s">"log/slog"</span>
+    <span class="s">"os"</span>
+)
+
+<span class="k">func</span> <span class="m">New</span>(env, level <span class="t">string</span>) *<span class="t">slog.Logger</span> {
+    <span class="k">var</span> lvl slog.<span class="t">Level</span>
+    _ = lvl.<span class="m">UnmarshalText</span>([]<span class="t">byte</span>(level)) <span class="c">// 無效值 fallback 為 Info</span>
+
+    <span class="k">var</span> handler slog.<span class="t">Handler</span>
+    opts := &amp;slog.<span class="t">HandlerOptions</span>{Level: lvl}
+    <span class="k">if</span> env == <span class="s">"prod"</span> || env == <span class="s">"staging"</span> {
+        handler = slog.<span class="m">NewJSONHandler</span>(os.Stdout, opts)
+    } <span class="k">else</span> {
+        handler = slog.<span class="m">NewTextHandler</span>(os.Stdout, opts)
+    }
+
+    <span class="k">return</span> slog.<span class="m">New</span>(handler).<span class="m">With</span>(
+        <span class="s">"service"</span>, <span class="s">"orders-api"</span>,
+        <span class="s">"env"</span>, env,
+    )
+}
+
+<span class="c">// 使用方式：logger.Info("request handled", "method", r.Method, "path", r.URL.Path)</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>Correlation ID：讓每條 log 串起來</h3>
+      <p>Request ID middleware 從 <code>X-Request-ID</code> header 讀取（由 API gateway 注入）或自行產生 UUID，放進 context 並寫回 response header。Handler 裡從 context 取出後加進 slog 的 log 記錄——同一請求的所有 log 都有同一個 id，方便跨服務追蹤。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">middleware/reqid.go</span></div>
+<pre><span class="k">package</span> middleware
+
+<span class="k">import</span> (
+    <span class="s">"context"</span>
+    <span class="s">"crypto/rand"</span>
+    <span class="s">"encoding/hex"</span>
+    <span class="s">"net/http"</span>
+)
+
+<span class="k">type</span> <span class="t">ctxKey</span> <span class="t">string</span>
+
+<span class="k">const</span> <span class="n">RequestIDKey</span> <span class="t">ctxKey</span> = <span class="s">"request_id"</span>
+
+<span class="k">func</span> <span class="m">RequestID</span>(next <span class="t">http.Handler</span>) <span class="t">http.Handler</span> {
+    <span class="k">return</span> http.<span class="m">HandlerFunc</span>(<span class="k">func</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+        id := r.Header.<span class="m">Get</span>(<span class="s">"X-Request-ID"</span>)
+        <span class="k">if</span> id == <span class="s">""</span> {
+            id = <span class="m">newID</span>()
+        }
+        w.Header().<span class="m">Set</span>(<span class="s">"X-Request-ID"</span>, id)
+        ctx := context.<span class="m">WithValue</span>(r.<span class="m">Context</span>(), <span class="n">RequestIDKey</span>, id)
+        next.<span class="m">ServeHTTP</span>(w, r.<span class="m">WithContext</span>(ctx))
+    })
+}
+
+<span class="k">func</span> <span class="m">newID</span>() <span class="t">string</span> {
+    b := <span class="k">make</span>([]<span class="t">byte</span>, 8)
+    _, _ = rand.<span class="m">Read</span>(b)
+    <span class="k">return</span> hex.<span class="m">EncodeToString</span>(b)
+}
+
+<span class="c">// Handler 內使用：</span>
+<span class="c">// reqID, _ := r.Context().Value(middleware.RequestIDKey).(string)</span>
+<span class="c">// log.Info("handled", "request_id", reqID, "status", 200)</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>健康檢查 /healthz</h3>
+      <p><code>/healthz</code> 端點供 Kubernetes liveness probe 或負載均衡器探活——<b>不需要認證</b>（不然 probe 會一直 401）。回傳 JSON，包含服務版本與 DB ping 結果；DB 不通時回 <code>503</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">handler/health.go</span></div>
+<pre><span class="k">package</span> handler
+
+<span class="k">import</span> (
+    <span class="s">"database/sql"</span>
+    <span class="s">"encoding/json"</span>
+    <span class="s">"net/http"</span>
+)
+
+<span class="k">type</span> <span class="t">HealthHandler</span> <span class="k">struct</span> { DB *<span class="t">sql.DB</span> }
+
+<span class="k">func</span> (h *<span class="t">HealthHandler</span>) <span class="m">ServeHTTP</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+    status := <span class="s">"ok"</span>
+    code := http.<span class="n">StatusOK</span>
+
+    <span class="k">if</span> err := h.DB.<span class="m">PingContext</span>(r.<span class="m">Context</span>()); err != <span class="k">nil</span> {
+        status = <span class="s">"db_unreachable"</span>
+        code = http.<span class="n">StatusServiceUnavailable</span>
+    }
+
+    w.Header().<span class="m">Set</span>(<span class="s">"Content-Type"</span>, <span class="s">"application/json"</span>)
+    w.<span class="m">WriteHeader</span>(code)
+    json.<span class="m">NewEncoder</span>(w).<span class="m">Encode</span>(<span class="k">map</span>[<span class="t">string</span>]<span class="t">string</span>{
+        <span class="s">"status"</span>:  status,
+        <span class="s">"version"</span>: <span class="s">"1.0.0"</span>,
+    })
+}
+
+<span class="c">// 掛載（不套 AuthMiddleware）：</span>
+<span class="c">// mux.Handle("GET /healthz", &amp;handler.HealthHandler{DB: db})</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ Metrics / OpenTelemetry（選配）</div>
+        <p>若需更完整的可觀測性，可引入 <code>go.opentelemetry.io/otel</code> 做分散式追蹤，或 <code>github.com/prometheus/client_golang</code> 暴露 <code>/metrics</code>。兩者都以 middleware 形式掛載，不影響業務邏輯——本計畫不強制，有興趣可在 capstone 後自行探索。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立 <code>config</code> 套件，把 Day 23 硬編碼的 <code>JWT_SECRET</code> 與 DB 路徑移進 <code>Config.Load()</code>；缺少 <code>JWT_SECRET</code> 時啟動應直接 <code>log.Fatal</code>。</li>
+        <li>建立 <code>logger</code> 套件：<code>APP_ENV=prod</code> 時輸出 JSON，其他輸出 text；用 <code>slog.With("service","orders-api")</code> 附加固定欄位；把 logger 注入 handler struct 取代 <code>fmt.Println</code>。</li>
+        <li>加入 <code>RequestID</code> middleware 並排在 middleware stack 最外層（最先執行）；在 handler 裡從 context 取出 request id 並加進每條 <code>slog.Info</code> 記錄；用 curl 加 <code>-H "X-Request-ID: test-123"</code> 確認 log 出現該 id。</li>
+        <li>實作 <code>GET /healthz</code>，對 DB 做 <code>PingContext</code>；確認正常時回 <code>200</code>，暫時移除 db 檔案後回 <code>503</code>。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>middleware stack 建議順序：<code>RequestID → Logger → Auth → Handler</code>。slog 的 <code>With</code> 回傳新 logger，不影響原有 logger，可在每個請求開始時 <code>reqLog := log.With("request_id", id)</code> 再傳給 handler 使用。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d24c1"><span class="c-text">Config struct 從 env 載入，缺少必要 secret 時啟動失敗並輸出清楚錯誤訊息</span></li>
+      <li class="check"><input type="checkbox" data-check="d24c2"><span class="c-text">slog JSON handler 在 prod env 啟用，每條 log 帶有 <code>service</code> 固定欄位</span></li>
+      <li class="check"><input type="checkbox" data-check="d24c3"><span class="c-text">request id middleware 運作正常，同一請求的所有 log 帶相同 id</span></li>
+      <li class="check"><input type="checkbox" data-check="d24c4"><span class="c-text"><code>/healthz</code> 正常回 200、DB 不通時回 503，且不需要 auth token</span></li>
+      <li class="check"><input type="checkbox" data-check="d24c5"><span class="c-text">能說清楚 12-factor config 原則，以及 secrets 為何不能進版本控制</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://pkg.go.dev/log/slog" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">log/slog 套件</div>
+        <div class="r-desc">Go 1.21 結構化日誌標準庫，Handler 介面、With、Group 說明</div>
+      </a>
+      <a href="https://12factor.net/config" target="_blank" rel="noopener">
+        <div class="r-kind">Guide</div>
+        <div class="r-title">12-factor · Config</div>
+        <div class="r-desc">環境變數做設定的原則說明，適用所有語言與部署平台</div>
+      </a>
+      <a href="https://github.com/joho/godotenv" target="_blank" rel="noopener">
+        <div class="r-kind">Pkg</div>
+        <div class="r-title">joho/godotenv</div>
+        <div class="r-desc">開發環境載入 .env 的輕量套件，生產環境不需要</div>
+      </a>
+      <a href="https://opentelemetry.io/docs/languages/go/getting-started/" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">OpenTelemetry Go（選讀）</div>
+        <div class="r-desc">分散式追蹤入門，capstone 後進階可觀測性方向</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-23.html"><span class="dir">← 上一天</span><span class="pg-title">Day 23 · 認證與授權</span></a>
+      <a class="next" href="day-25.html"><span class="dir">下一天 →</span><span class="pg-title">Day 25 · 單元測試（service 層）</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 24 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

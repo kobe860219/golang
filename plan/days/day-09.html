@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 09 · 並發進階：sync 與 context — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-09">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 09</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-08.html">← Day 08</a>
+      <a href="day-10.html">Day 10 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 09 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">並發進階：sync 與 context</h1>
+    <p class="lede reveal">不是所有東西都用 channel——<b>WaitGroup</b>、<b>Mutex</b> 與 <b>context</b> 是並發程式的另一半，掌握它們才能寫出穩健的生產程式碼。</p>
+    <div class="chips reveal">
+      <span class="chip">WaitGroup</span>
+      <span class="chip">Mutex</span>
+      <span class="chip">context</span>
+      <span class="chip">⏱ 1.5–2 hr</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>sync.WaitGroup</code> 的 <code>Add / Done / Wait</code> 等待一組 goroutine 全部完成。</li>
+      <li>用 <code>sync.Mutex</code> 與 <code>sync.RWMutex</code> 保護共享狀態，說出讀多寫少時 RWMutex 的優勢。</li>
+      <li>用 <code>sync.Once</code> 確保初始化邏輯只執行一次。</li>
+      <li>用 <code>context.WithCancel / WithTimeout / WithValue</code> 傳遞取消訊號與截止時間。</li>
+      <li>用 <code>go test -race</code> 與 <code>golang.org/x/sync/errgroup</code> 並行收集多個 goroutine 的 error。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的執行緒同步原語與 Go 的 sync 套件有直接對應，但 Go 的 context 是 Python 沒有直接對應的設計。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>threading.Lock() / acquire() / release()</code><small>互斥鎖，保護共享資源</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>sync.Mutex · Lock() / Unlock()</code><small>配合 defer 確保 Unlock，不會忘記釋放</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>t.join() / 等待所有 Thread 結束</code><small>阻塞直到執行緒完成</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>wg.Wait()</code><small>sync.WaitGroup，等待計數歸零</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>concurrent.futures.as_completed</code><small>並行任務，收集結果或例外</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>golang.org/x/sync/errgroup</code><small>並行 goroutine，第一個 error 即取消並傳回</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>asyncio.wait_for(coro, timeout=N)</code><small>逾時取消協程</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>context.WithTimeout(ctx, N*time.Second)</code><small>傳遞截止時間，所有下游函式都能感知</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>sync.WaitGroup：等待一組 goroutine</h3>
+      <p><code>WaitGroup</code> 是最直觀的等待機制：<code>Add(n)</code> 設定計數、每個 goroutine 完成時呼叫 <code>Done()</code>（計數 -1）、<code>Wait()</code> 阻塞直到計數歸零。<b>慣用法：在啟動 goroutine 前 Add，在 goroutine 內用 <code>defer wg.Done()</code></b>，確保即使 panic 也能正確釋放。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">waitgroup.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> (
+    <span class="s">"fmt"</span>
+    <span class="s">"sync"</span>
+)
+
+<span class="k">func</span> <span class="m">fetch</span>(url <span class="t">string</span>, wg *<span class="t">sync.WaitGroup</span>) {
+    <span class="k">defer</span> wg.<span class="m">Done</span>() <span class="c">// 無論如何都執行</span>
+    fmt.<span class="m">Println</span>(<span class="s">"fetching"</span>, url)
+    <span class="c">// ... 實際 HTTP 請求 ...</span>
+}
+
+<span class="k">func</span> <span class="m">main</span>() {
+    urls := []<span class="t">string</span>{
+        <span class="s">"https://example.com/a"</span>,
+        <span class="s">"https://example.com/b"</span>,
+        <span class="s">"https://example.com/c"</span>,
+    }
+
+    <span class="k">var</span> wg <span class="t">sync.WaitGroup</span>
+    <span class="k">for</span> _, url := <span class="k">range</span> urls {
+        wg.<span class="m">Add</span>(<span class="n">1</span>)           <span class="c">// 啟動前先 Add</span>
+        <span class="k">go</span> <span class="m">fetch</span>(url, &amp;wg)  <span class="c">// 傳指標，不要複製</span>
+    }
+    wg.<span class="m">Wait</span>()
+    fmt.<span class="m">Println</span>(<span class="s">"all done"</span>)
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>sync.Mutex 與 RWMutex：保護共享狀態</h3>
+      <p>當多個 goroutine 需要存取同一塊記憶體（如共享 map、計數器），用 <code>sync.Mutex</code> 保護。<b>讀多寫少</b>的場景用 <code>sync.RWMutex</code>：多個讀者可同時持有 RLock，但寫者需要獨佔 Lock。<b>慣用法：<code>mu.Lock()</code> 後立即 <code>defer mu.Unlock()</code></b>，避免忘記釋放。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">counter.py</span></div>
+<pre><span class="k">import</span> threading
+
+lock = threading.<span class="t">Lock</span>()
+count = <span class="n">0</span>
+
+<span class="k">def</span> <span class="m">increment</span>():
+    <span class="k">global</span> count
+    <span class="k">with</span> lock:
+        count += <span class="n">1</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">counter.go</span></div>
+<pre><span class="k">type</span> <span class="t">Counter</span> <span class="k">struct</span> {
+    mu    <span class="t">sync.Mutex</span>
+    count <span class="t">int</span>
+}
+
+<span class="k">func</span> (c *<span class="t">Counter</span>) <span class="m">Increment</span>() {
+    c.mu.<span class="m">Lock</span>()
+    <span class="k">defer</span> c.mu.<span class="m">Unlock</span>()
+    c.count++
+}
+
+<span class="k">func</span> (c *<span class="t">Counter</span>) <span class="m">Value</span>() <span class="t">int</span> {
+    c.mu.<span class="m">Lock</span>()
+    <span class="k">defer</span> c.mu.<span class="m">Unlock</span>()
+    <span class="k">return</span> c.count
+}</pre>
+        </div>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">rwmutex.go</span></div>
+<pre><span class="k">type</span> <span class="t">Cache</span> <span class="k">struct</span> {
+    mu   <span class="t">sync.RWMutex</span>
+    data <span class="k">map</span>[<span class="t">string</span>]<span class="t">string</span>
+}
+
+<span class="k">func</span> (c *<span class="t">Cache</span>) <span class="m">Get</span>(key <span class="t">string</span>) (<span class="t">string</span>, <span class="t">bool</span>) {
+    c.mu.<span class="m">RLock</span>()           <span class="c">// 多個讀者可同時持有</span>
+    <span class="k">defer</span> c.mu.<span class="m">RUnlock</span>()
+    v, ok := c.data[key]
+    <span class="k">return</span> v, ok
+}
+
+<span class="k">func</span> (c *<span class="t">Cache</span>) <span class="m">Set</span>(key, val <span class="t">string</span>) {
+    c.mu.<span class="m">Lock</span>()            <span class="c">// 寫者需獨佔</span>
+    <span class="k">defer</span> c.mu.<span class="m">Unlock</span>()
+    c.data[key] = val
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ sync.Once：只執行一次的初始化</div>
+        <p><code>sync.Once</code> 保證傳入的函式<b>只會被執行一次</b>，即使多個 goroutine 同時呼叫也安全。適合做 singleton 初始化或延遲載入設定。用法：<code>var once sync.Once</code>，再呼叫 <code>once.Do(func() { ... })</code>。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>context.Context：取消、逾時與請求值</h3>
+      <p><code>context.Context</code> 是 Go 並發程式的「神經系統」，用來在 goroutine 樹中傳遞取消訊號、截止時間與請求範圍的值。標準函式庫的 <code>net/http</code>、<code>database/sql</code> 都接受 <code>ctx</code> 作為第一個參數，讓你的取消訊號能傳遞到所有下游 I/O。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">context_demo.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> (
+    <span class="s">"context"</span>
+    <span class="s">"fmt"</span>
+    <span class="s">"time"</span>
+)
+
+<span class="k">func</span> <span class="m">slowQuery</span>(ctx <span class="t">context.Context</span>) (<span class="t">string</span>, <span class="t">error</span>) {
+    ch := <span class="m">make</span>(<span class="k">chan</span> <span class="t">string</span>, <span class="n">1</span>)
+    <span class="k">go</span> <span class="k">func</span>() {
+        time.<span class="m">Sleep</span>(<span class="n">2</span> * time.Second)
+        ch &lt;- <span class="s">"result"</span>
+    }()
+
+    <span class="k">select</span> {
+    <span class="k">case</span> r := &lt;-ch:
+        <span class="k">return</span> r, <span class="k">nil</span>
+    <span class="k">case</span> &lt;-ctx.<span class="m">Done</span>():
+        <span class="k">return</span> <span class="s">""</span>, ctx.<span class="m">Err</span>() <span class="c">// context.DeadlineExceeded</span>
+    }
+}
+
+<span class="k">func</span> <span class="m">main</span>() {
+    <span class="c">// WithTimeout：1 秒後自動取消</span>
+    ctx, cancel := context.<span class="m">WithTimeout</span>(context.<span class="m">Background</span>(), <span class="n">1</span>*time.Second)
+    <span class="k">defer</span> <span class="m">cancel</span>() <span class="c">// 一定要 defer cancel，釋放資源</span>
+
+    result, err := <span class="m">slowQuery</span>(ctx)
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        fmt.<span class="m">Println</span>(<span class="s">"error:"</span>, err) <span class="c">// context deadline exceeded</span>
+        <span class="k">return</span>
+    }
+    fmt.<span class="m">Println</span>(result)
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ context 的使用慣例</div>
+        <p><code>ctx context.Context</code> 必須是函式的<b>第一個參數</b>，命名固定為 <code>ctx</code>。<b>不要把 context 放進 struct</b>——context 是請求範圍的，struct 是長存的，混用會造成洩漏與語意混亂。<code>context.WithValue</code> 只用來傳遞請求範圍的中繼資料（如 trace ID），不要傳遞業務參數。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>race detector 與 errgroup</h3>
+      <p><code>go test -race ./...</code> 在測試時啟用 race detector，偵測真實執行中的 data race。<code>golang.org/x/sync/errgroup</code> 是 WaitGroup 的進化版：並行執行多個 goroutine，任一個回傳 error 時自動取消其餘（搭配 context），最後一次性傳回第一個 error。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">errgroup_demo.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> (
+    <span class="s">"context"</span>
+    <span class="s">"fmt"</span>
+
+    <span class="s">"golang.org/x/sync/errgroup"</span>
+)
+
+<span class="k">func</span> <span class="m">fetchData</span>(ctx <span class="t">context.Context</span>, id <span class="t">int</span>) (<span class="t">string</span>, <span class="t">error</span>) {
+    <span class="c">// 模擬可能失敗的操作</span>
+    <span class="k">if</span> id == <span class="n">2</span> {
+        <span class="k">return</span> <span class="s">""</span>, fmt.<span class="m">Errorf</span>(<span class="s">"id %d not found"</span>, id)
+    }
+    <span class="k">return</span> fmt.<span class="m">Sprintf</span>(<span class="s">"data-%d"</span>, id), <span class="k">nil</span>
+}
+
+<span class="k">func</span> <span class="m">main</span>() {
+    g, ctx := errgroup.<span class="m">WithContext</span>(context.<span class="m">Background</span>())
+    results := <span class="m">make</span>([]<span class="t">string</span>, <span class="n">3</span>)
+
+    <span class="k">for</span> i := <span class="n">0</span>; i &lt; <span class="n">3</span>; i++ {
+        i := i <span class="c">// 捕捉迴圈變數（Go 1.22+ 已自動處理）</span>
+        g.<span class="m">Go</span>(<span class="k">func</span>() <span class="t">error</span> {
+            r, err := <span class="m">fetchData</span>(ctx, i)
+            <span class="k">if</span> err != <span class="k">nil</span> {
+                <span class="k">return</span> err
+            }
+            results[i] = r
+            <span class="k">return</span> <span class="k">nil</span>
+        })
+    }
+
+    <span class="k">if</span> err := g.<span class="m">Wait</span>(); err != <span class="k">nil</span> {
+        fmt.<span class="m">Println</span>(<span class="s">"failed:"</span>, err)
+        <span class="k">return</span>
+    }
+    fmt.<span class="m">Println</span>(results)
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 安裝 errgroup</span>
+go get golang.org/x/sync/errgroup
+
+<span class="c"># 跑測試時啟用 race detector</span>
+go test -race ./...</pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>channel 解決「傳遞資料所有權」，sync 解決「保護共享狀態」，context 解決「傳遞取消與截止時間」——這三者合在一起，才是完整的 Go 並發工具箱。<b>能用 channel 的優先用 channel；需要共享狀態再用 Mutex；所有接受 I/O 的函式都要接受 ctx 作為第一個參數。</b></p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>用 <code>sync.WaitGroup</code> 並行抓取（可用 <code>time.Sleep</code> 模擬）5 個 URL，確保 main 等全部完成後才印「all done」。</li>
+        <li>建立一個 <code>SafeCounter</code> struct，內含 <code>sync.Mutex</code>；啟動 100 個 goroutine 各呼叫 <code>Increment()</code> 一次，最後印出值是否等於 100；用 <code>go test -race</code> 確認無 race。</li>
+        <li>把第 2 題的 Mutex 改成 <code>sync.RWMutex</code>，為讀操作使用 <code>RLock/RUnlock</code>，驗證行為不變。</li>
+        <li>用 <code>context.WithTimeout</code> 包裝一個需要 3 秒的函式，timeout 設 1 秒，確認收到 <code>context.DeadlineExceeded</code> 錯誤並正確處理。</li>
+        <li>用 <code>errgroup.WithContext</code> 並行執行 3 個任務，其中一個故意回傳 error，確認 <code>g.Wait()</code> 回傳該 error，其他任務也能透過 ctx.Done() 感知取消。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>建立 WaitGroup 後<b>傳指標</b>給 goroutine（<code>&amp;wg</code>），不要複製。<code>context.WithTimeout</code> 的第二個回傳值是 <code>cancel</code> 函式，一定要 <code>defer cancel()</code>，否則會洩漏 timer goroutine。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d9c1"><span class="c-text">能用 <code>sync.WaitGroup</code> 正確等待一組 goroutine，且 <code>Add</code> 在啟動前、<code>Done</code> 用 <code>defer</code></span></li>
+      <li class="check"><input type="checkbox" data-check="d9c2"><span class="c-text">能用 <code>sync.Mutex</code> 保護共享 map 或計數器，並用 <code>-race</code> 確認無 data race</span></li>
+      <li class="check"><input type="checkbox" data-check="d9c3"><span class="c-text">說得出 <code>RWMutex</code> 適合的場景，以及 <code>sync.Once</code> 的用途</span></li>
+      <li class="check"><input type="checkbox" data-check="d9c4"><span class="c-text">能建立 <code>context.WithTimeout</code>，且一定用 <code>defer cancel()</code>；函式簽名把 ctx 放第一個參數</span></li>
+      <li class="check"><input type="checkbox" data-check="d9c5"><span class="c-text">能用 <code>errgroup</code> 並行執行多個 goroutine 並收集第一個 error</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://pkg.go.dev/sync" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">sync 套件</div>
+        <div class="r-desc">WaitGroup、Mutex、RWMutex、Once、Map 的官方文件</div>
+      </a>
+      <a href="https://pkg.go.dev/context" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">context 套件</div>
+        <div class="r-desc">Background、WithCancel、WithTimeout、WithValue 完整說明</div>
+      </a>
+      <a href="https://go.dev/blog/context" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Go Concurrency Patterns: Context</div>
+        <div class="r-desc">官方 Blog，介紹 context 在 server 場景的設計思路</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Package</div>
+        <div class="r-title">golang.org/x/sync/errgroup</div>
+        <div class="r-desc">WaitGroup 的 error-aware 升級版，生產程式碼必備</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-08.html"><span class="dir">← 上一天</span><span class="pg-title">Day 08 · goroutine 與 channel</span></a>
+      <a class="next" href="day-10.html"><span class="dir">下一天 →</span><span class="pg-title">Day 10 · 套件、模組與專案結構</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 09 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

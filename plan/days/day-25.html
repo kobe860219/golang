@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 25 · 單元測試（service 層） — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-25">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 25</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-24.html">← Day 24</a>
+      <a href="day-26.html">Day 26 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 25 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">單元測試（service 層）</h1>
+    <p class="lede reveal">測 service 層的商業邏輯——用 <b>mock 隔離 DB</b>，<b>table-driven</b> 涵蓋邊界與 error 路徑，驗證行為而非實作細節。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">unit test</span>
+      <span class="chip">mock</span>
+      <span class="chip">table-driven</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>說清楚為何要對 service 層寫測試，以及用 mock 隔離 DB 的好處與邊界。</li>
+      <li>手寫 fake struct 實作 repository interface，或用 <code>go.uber.org/mock</code>（gomock）產生 mock；知道何時選哪種。</li>
+      <li>用 <b>table-driven test</b> 一次涵蓋成功路徑、邊界情況（庫存剛好/不足）、error 路徑（查無商品、重複）。</li>
+      <li>用 <code>errors.Is</code> 斷言 service 回傳的 sentinel error 類型正確。</li>
+      <li>跑 <code>go test -cover ./...</code> 查看覆蓋率，用 <code>net/http/httptest</code> 對 handler 做基本整合測試。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">pytest 的習慣幾乎都能找到 Go 對應，差別在於 Go 的 mock 靠 interface 而非 monkeypatching。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>pytest + unittest.mock.patch</code><small>patch 物件屬性或函式做假的實作</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>手寫 fake struct 或 gomock/mockery</code><small>interface 讓 fake 實作自然替換，不需 monkeypatching</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@pytest.fixture</code><small>共用測試資料與環境初始化</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>TestMain / helper function / t.Cleanup</code><small>測試套件前置，t.Cleanup 自動清理</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@pytest.mark.parametrize([...])</code><small>多組參數重複跑同一測試</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>[]struct{ name, input, want... } + t.Run</code><small>table-driven，每個案例都有獨立子測試名稱</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>為何測 service 層</h3>
+      <p>Service 層集中了所有<b>商業邏輯</b>（庫存是否足夠、訂單狀態機、金額計算），它不關心 HTTP 也不關心 SQL——只依賴 repository interface 做資料存取。這讓我們可以把 DB 換成 fake struct，在<b>記憶體中</b>跑測試，毫秒內完成，不需要真實 DB 連線。</p>
+      <div class="note">
+        <div class="n">ⓘ 測試金字塔</div>
+        <p>單元測試（service）：快、多、精確；整合測試（handler + DB）：慢、少、驗端到端。今天專注 service 層，明天 Day 26 再做整合測試。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>Mock Interface：手寫 fake vs gomock</h3>
+      <p>因為 repository 是 interface，任何實作了該 interface 的 struct 都能替換進去。<b>手寫 fake</b> 適合小型 interface（方法少、邏輯簡單）；<b>gomock/mockery</b> 適合方法多、需要精確驗證呼叫次序與參數時。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">手寫 fake（推薦入門）</span></div>
+<pre><span class="k">type</span> <span class="t">OrderRepository</span> <span class="k">interface</span> {
+    <span class="m">Create</span>(ctx <span class="t">context.Context</span>, o <span class="t">Order</span>) (<span class="t">Order</span>, <span class="t">error</span>)
+    <span class="m">GetProduct</span>(ctx <span class="t">context.Context</span>, id <span class="t">int64</span>) (<span class="t">Product</span>, <span class="t">error</span>)
+    <span class="m">UpdateStock</span>(ctx <span class="t">context.Context</span>, id <span class="t">int64</span>, delta <span class="t">int</span>) <span class="t">error</span>
+}
+
+<span class="c">// fakeRepo 只在 _test.go 裡用</span>
+<span class="k">type</span> <span class="t">fakeRepo</span> <span class="k">struct</span> {
+    products <span class="k">map</span>[<span class="t">int64</span>]<span class="t">Product</span>
+    orders   []<span class="t">Order</span>
+    failOn   <span class="t">string</span> <span class="c">// "get" | "create" | "stock"</span>
+}
+
+<span class="k">func</span> (f *<span class="t">fakeRepo</span>) <span class="m">GetProduct</span>(_ <span class="t">context.Context</span>, id <span class="t">int64</span>) (<span class="t">Product</span>, <span class="t">error</span>) {
+    <span class="k">if</span> f.failOn == <span class="s">"get"</span> {
+        <span class="k">return</span> <span class="t">Product</span>{}, <span class="t">ErrNotFound</span>
+    }
+    p, ok := f.products[id]
+    <span class="k">if</span> !ok {
+        <span class="k">return</span> <span class="t">Product</span>{}, <span class="t">ErrNotFound</span>
+    }
+    <span class="k">return</span> p, <span class="k">nil</span>
+}
+
+<span class="k">func</span> (f *<span class="t">fakeRepo</span>) <span class="m">UpdateStock</span>(_ <span class="t">context.Context</span>, id <span class="t">int64</span>, delta <span class="t">int</span>) <span class="t">error</span> {
+    <span class="k">if</span> f.failOn == <span class="s">"stock"</span> {
+        <span class="k">return</span> <span class="t">ErrInsufficientStock</span>
+    }
+    f.products[id] = <span class="t">Product</span>{ID: id, Stock: f.products[id].Stock + delta}
+    <span class="k">return</span> <span class="k">nil</span>
+}
+
+<span class="k">func</span> (f *<span class="t">fakeRepo</span>) <span class="m">Create</span>(_ <span class="t">context.Context</span>, o <span class="t">Order</span>) (<span class="t">Order</span>, <span class="t">error</span>) {
+    o.ID = <span class="t">int64</span>(<span class="k">len</span>(f.orders) + 1)
+    f.orders = <span class="k">append</span>(f.orders, o)
+    <span class="k">return</span> o, <span class="k">nil</span>
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang sh">shell</span><span class="file">gomock 產生（方法多時）</span></div>
+<pre><span class="c"># 安裝</span>
+go install go.uber.org/mock/mockgen@latest
+
+<span class="c"># 產生 mock（在 order 套件目錄執行）</span>
+mockgen -source=repository.go \
+        -destination=mock/repo_mock.go \
+        -package=mock
+
+<span class="c"># 測試中使用</span>
+<span class="c"># ctrl := gomock.NewController(t)</span>
+<span class="c"># repo := mock.NewMockOrderRepository(ctrl)</span>
+<span class="c"># repo.EXPECT().GetProduct(gomock.Any(), int64(1)).</span>
+<span class="c">#      Return(product, nil)</span></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>Table-Driven Test：邊界與 error 路徑</h3>
+      <p>把測試案例整理成 slice of struct，每個 struct 代表一個場景（成功、庫存剛好、庫存不足、查無商品）；用 <code>t.Run(tc.name, ...)</code> 給每個子測試獨立名稱，失敗時清楚知道哪個 case 壞了。用 <code>errors.Is</code> 斷言 sentinel error，而非比對錯誤字串。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">order/service_test.go</span></div>
+<pre><span class="k">package</span> order_test
+
+<span class="k">import</span> (
+    <span class="s">"context"</span>
+    <span class="s">"errors"</span>
+    <span class="s">"testing"</span>
+
+    <span class="s">"example/capstone/order"</span>
+)
+
+<span class="k">func</span> <span class="m">TestCreateOrder</span>(t *<span class="t">testing.T</span>) {
+    product := order.<span class="t">Product</span>{ID: 1, Name: <span class="s">"Widget"</span>, Stock: 5, Price: 100}
+
+    tests := []<span class="k">struct</span> {
+        name      <span class="t">string</span>
+        qty       <span class="t">int</span>
+        repoSetup <span class="k">func</span>() *<span class="t">fakeRepo</span>
+        wantErr   <span class="t">error</span>
+    }{
+        {
+            name: <span class="s">"success_exact_stock"</span>,
+            qty:  5,
+            repoSetup: <span class="k">func</span>() *<span class="t">fakeRepo</span> {
+                <span class="k">return</span> &amp;<span class="t">fakeRepo</span>{products: <span class="k">map</span>[<span class="t">int64</span>]<span class="t">Product</span>{1: product}}
+            },
+            wantErr: <span class="k">nil</span>,
+        },
+        {
+            name: <span class="s">"insufficient_stock"</span>,
+            qty:  6,
+            repoSetup: <span class="k">func</span>() *<span class="t">fakeRepo</span> {
+                <span class="k">return</span> &amp;<span class="t">fakeRepo</span>{products: <span class="k">map</span>[<span class="t">int64</span>]<span class="t">Product</span>{1: product}}
+            },
+            wantErr: order.<span class="t">ErrInsufficientStock</span>,
+        },
+        {
+            name: <span class="s">"product_not_found"</span>,
+            qty:  1,
+            repoSetup: <span class="k">func</span>() *<span class="t">fakeRepo</span> {
+                <span class="k">return</span> &amp;<span class="t">fakeRepo</span>{products: <span class="k">map</span>[<span class="t">int64</span>]<span class="t">Product</span>{}, failOn: <span class="s">"get"</span>}
+            },
+            wantErr: order.<span class="t">ErrNotFound</span>,
+        },
+    }
+
+    <span class="k">for</span> _, tc := <span class="k">range</span> tests {
+        t.<span class="m">Run</span>(tc.name, <span class="k">func</span>(t *<span class="t">testing.T</span>) {
+            svc := order.<span class="m">NewService</span>(tc.<span class="m">repoSetup</span>())
+            _, err := svc.<span class="m">CreateOrder</span>(context.<span class="m">Background</span>(), order.<span class="t">CreateOrderInput</span>{
+                ProductID: 1,
+                Qty:       tc.qty,
+            })
+            <span class="k">if</span> !errors.<span class="m">Is</span>(err, tc.wantErr) {
+                t.<span class="m">Errorf</span>(<span class="s">"got %v, want %v"</span>, err, tc.wantErr)
+            }
+        })
+    }
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>覆蓋率 + httptest：handler 測試</h3>
+      <p><code>go test -cover ./...</code> 印出每個套件的覆蓋率百分比；<code>-coverprofile=cover.out</code> 搭配 <code>go tool cover -html=cover.out</code> 可在瀏覽器看哪幾行沒跑到。<code>net/http/httptest</code> 讓你在記憶體中呼叫 handler，不需要真正啟動 HTTP server。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">handler/order_test.go（httptest 示範）</span></div>
+<pre><span class="k">func</span> <span class="m">TestCreateOrderHandler_Unauthorized</span>(t *<span class="t">testing.T</span>) {
+    svc := order.<span class="m">NewService</span>(&amp;<span class="t">fakeRepo</span>{})
+    h := handler.<span class="m">NewOrderHandler</span>(svc)
+
+    req := httptest.<span class="m">NewRequest</span>(<span class="s">"POST"</span>, <span class="s">"/orders"</span>, strings.<span class="m">NewReader</span>(<span class="s">`{"product_id":1,"qty":2}`</span>))
+    rec := httptest.<span class="m">NewRecorder</span>()
+    h.<span class="m">ServeHTTP</span>(rec, req) <span class="c">// 無 auth token</span>
+
+    <span class="k">if</span> rec.Code != http.<span class="n">StatusUnauthorized</span> {
+        t.<span class="m">Errorf</span>(<span class="s">"expected 401, got %d"</span>, rec.Code)
+    }
+}
+
+<span class="c">// 跑測試並看覆蓋率：</span>
+<span class="c">// go test -cover ./...</span>
+<span class="c">// go test -coverprofile=cover.out ./... &amp;&amp; go tool cover -html=cover.out</span></pre>
+      </div>
+      <div class="note green">
+        <div class="n">✓ Go 測試慣用法</div>
+        <p>Go 測試<b>沒有 assert library 也能寫得很好</b>——標準 <code>t.Errorf / t.Fatalf</code> 搭配 <code>errors.Is</code> 就夠。不需要引入 testify 等套件（雖然它很流行）。先用標準庫，有明確需求再考慮第三方。</p>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 一句話心法</h3>
+        <p>Python 靠 monkeypatching 替換實作；Go 靠 <b>interface 設計</b>讓假的實作自然嵌入——這是 Go 測試哲學的根本：<b>設計決定可測性</b>，若 service 依賴 interface 而非具體 struct，mock 就是免費的。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>確認 <code>OrderService</code> 的 repository 依賴是 <code>OrderRepository</code> interface（若還不是，先重構成 interface）；在 <code>order/service_test.go</code> 裡手寫 <code>fakeRepo</code> 實作該 interface。</li>
+        <li>為 <code>OrderService.CreateOrder</code> 寫 table-driven 測試，至少涵蓋三個案例：<b>成功</b>（庫存足夠）、<b>庫存不足</b>（應回 <code>ErrInsufficientStock</code>）、<b>商品不存在</b>（應回 <code>ErrNotFound</code>）。</li>
+        <li>每個 error 案例用 <code>errors.Is(err, tc.wantErr)</code> 斷言，不要比對 <code>err.Error()</code> 字串。確認庫存不足時 <code>fakeRepo.orders</code> 未新增任何記錄（驗副作用未發生）。</li>
+        <li>跑 <code>go test -v ./order/...</code> 確認子測試名稱清楚印出；跑 <code>go test -cover ./...</code> 查看 service 套件覆蓋率目標 80%+。</li>
+        <li>用 <code>httptest.NewRecorder</code> 為 <code>CreateOrderHandler</code> 寫一個「不帶 token 應回 401」的基本 handler 測試。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>sentinel error 宣告在 service 套件：<code>var ErrInsufficientStock = errors.New("insufficient stock")</code>。測試檔放在同目錄以 <code>_test</code> 結尾的套件（如 <code>package order_test</code>）做黑盒測試——只測公開 API。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d25c1"><span class="c-text">能說清楚為何測 service 層而非直接測 handler 或直接打 DB</span></li>
+      <li class="check"><input type="checkbox" data-check="d25c2"><span class="c-text">手寫 <code>fakeRepo</code> 實作 <code>OrderRepository</code> interface，可在測試中替換真實 DB</span></li>
+      <li class="check"><input type="checkbox" data-check="d25c3"><span class="c-text">table-driven 涵蓋成功、庫存不足、查無商品三個路徑，且子測試名稱清楚</span></li>
+      <li class="check"><input type="checkbox" data-check="d25c4"><span class="c-text">用 <code>errors.Is</code> 斷言 error 類型，而非比對字串</span></li>
+      <li class="check"><input type="checkbox" data-check="d25c5"><span class="c-text"><code>go test -cover ./order/...</code> 覆蓋率達 80% 以上；httptest handler 測試通過</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://pkg.go.dev/testing" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">testing 套件</div>
+        <div class="r-desc">T.Run、T.Cleanup、T.Parallel 與覆蓋率工具的完整說明</div>
+      </a>
+      <a href="https://pkg.go.dev/go.uber.org/mock/gomock" target="_blank" rel="noopener">
+        <div class="r-kind">Pkg</div>
+        <div class="r-title">go.uber.org/mock（gomock）</div>
+        <div class="r-desc">gomock 官方 fork，支援 Go 泛型，mockgen 產生 mock</div>
+      </a>
+      <a href="https://pkg.go.dev/net/http/httptest" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">net/http/httptest</div>
+        <div class="r-desc">NewRecorder、NewServer，記憶體內測試 HTTP handler</div>
+      </a>
+      <a href="https://vektra.github.io/mockery/latest/" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">mockery</div>
+        <div class="r-desc">另一款 mock 產生工具，設定更彈性，testify/mock 風格</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-24.html"><span class="dir">← 上一天</span><span class="pg-title">Day 24 · 設定與可觀測性</span></a>
+      <a class="next" href="day-26.html"><span class="dir">下一天 →</span><span class="pg-title">Day 26 · 整合測試</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 25 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

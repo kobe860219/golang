@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 19 · 資料庫（二）· 交易與 migration — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-19">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 19</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-18.html">← Day 18</a>
+      <a href="day-20.html">Day 20 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 19 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">資料庫（二）· 交易與 migration</h1>
+    <p class="lede reveal">交易確保「扣庫存＋建單」要嘛<b>全成功</b>要嘛<b>全回滾</b>；<b>migration</b> 讓 schema 版本化、可重現、可回滾——這兩件事是生產環境資料庫的基本配備。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">transaction</span>
+      <span class="chip">migration</span>
+      <span class="chip">JOIN</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>db.BeginTx</code> 開啟交易，以 <code>defer tx.Rollback()</code> 慣例確保異常時一定回滾。</li>
+      <li>在交易內用 <code>tx.ExecContext</code> / <code>tx.QueryRowContext</code> 操作，全部成功才呼叫 <code>tx.Commit()</code>。</li>
+      <li>把交易邏輯封裝在 repository 或 service 層，不讓 handler 直接碰 <code>*sql.Tx</code>。</li>
+      <li>用 <code>JOIN</code> 或分次查詢組裝關聯資料，理解 N+1 問題並知道如何避免。</li>
+      <li>用 <b>golang-migrate</b> 或 <b>goose</b> 建立版本化 SQL migration 並套用 up/down。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / SQLAlchemy</span><code>session.begin() / session.commit() / session.rollback()</code><small>Session 管理交易，ORM 隱藏細節</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>db.BeginTx → tx.Commit / tx.Rollback</code><small>顯式交易，defer rollback 慣例，無隱式 session</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / Alembic</span><code>alembic upgrade head / downgrade -1</code><small>版本化 schema 遷移，up/down 腳本</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>golang-migrate up / goose up</code><small>同樣版本化 SQL 檔，可在啟動時或 CI 套用</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / SQLAlchemy ORM</span><code>order.items（relationship，自動 lazy load）</code><small>ORM 隱式 N+1，需手動設定 eager load</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>手寫 JOIN 或分次查詢 + 組裝</code><small>顯式，你決定何時發幾條查詢，N+1 自己看得到</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>交易：BeginTx + defer Rollback 慣例</h3>
+      <p><code>db.BeginTx</code> 回傳 <code>*sql.Tx</code>；緊接著 <code>defer tx.Rollback()</code>——<b>Commit 之後再呼叫 Rollback 是 no-op</b>，所以這個模式是安全的。只有全部操作成功後才呼叫 <code>tx.Commit()</code>，<code>Commit</code> 之後 defer 的 <code>Rollback</code> 什麼都不做。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">order_repo.go</span></div>
+<pre><span class="k">func</span> (r *<span class="t">SQLOrderRepo</span>) <span class="m">PlaceOrder</span>(
+    ctx <span class="t">context.Context</span>,
+    productID <span class="t">int64</span>,
+    qty <span class="t">int</span>,
+) (<span class="t">int64</span>, <span class="k">error</span>) {
+
+    tx, err := r.db.<span class="m">BeginTx</span>(ctx, <span class="k">nil</span>)
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="m">0</span>, err
+    }
+    <span class="k">defer</span> tx.<span class="m">Rollback</span>()   <span class="c">// Commit 後呼叫為 no-op，安全</span>
+
+    <span class="c">// 01 檢查庫存</span>
+    <span class="k">var</span> stock <span class="t">int</span>
+    err = tx.<span class="m">QueryRowContext</span>(ctx,
+        <span class="s">"SELECT stock FROM products WHERE id = ?"</span>, productID,
+    ).<span class="m">Scan</span>(&amp;stock)
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="m">0</span>, err
+    }
+    <span class="k">if</span> stock &lt; qty {
+        <span class="k">return</span> <span class="m">0</span>, <span class="n">errors</span>.<span class="m">New</span>(<span class="s">"insufficient stock"</span>)
+    }
+
+    <span class="c">// 02 建立訂單</span>
+    result, err := tx.<span class="m">ExecContext</span>(ctx,
+        <span class="s">"INSERT INTO orders (product_id, qty) VALUES (?, ?)"</span>,
+        productID, qty,
+    )
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="m">0</span>, err
+    }
+    orderID, _ := result.<span class="m">LastInsertId</span>()
+
+    <span class="c">// 03 扣庫存</span>
+    _, err = tx.<span class="m">ExecContext</span>(ctx,
+        <span class="s">"UPDATE products SET stock = stock - ? WHERE id = ?"</span>,
+        qty, productID,
+    )
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="m">0</span>, err
+    }
+
+    <span class="c">// 全部成功才 Commit</span>
+    <span class="k">if</span> err := tx.<span class="m">Commit</span>(); err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="m">0</span>, err
+    }
+    <span class="k">return</span> orderID, <span class="k">nil</span>
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>交易內操作與封裝</h3>
+      <p>交易內的每一個 SQL 呼叫都用 <code>tx.ExecContext</code> / <code>tx.QueryRowContext</code> / <code>tx.QueryContext</code>——和 <code>*sql.DB</code> 的方法簽名完全相同，只是換成 <code>tx</code>。這讓封裝更自然：把交易邏輯放在 repository 或 service，handler 只呼叫一個方法，完全不知道裡面用了交易。</p>
+      <div class="note">
+        <div class="n">ⓘ 封裝交易的常見模式</div>
+        <p>若多個 repository 需要共享同一個交易，可把 <code>*sql.Tx</code> 作為參數傳入各 repository 方法，或在 service 層統一協調。<b>避免把 *sql.Tx 傳到 handler</b>——handler 不應知道底層資料庫細節。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>關聯查詢：JOIN 與 N+1</h3>
+      <p>ORM 的 lazy load 是隱藏的 N+1：查出 N 筆訂單，再對每筆訂單各發一條查詢取明細，共 N+1 條查詢。Go 的手寫 SQL 讓這個問題變得<b>顯而易見</b>——你親眼看到發了幾條查詢。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">JOIN 一次查完</span></div>
+<pre><span class="k">const</span> q = <span class="s">`
+SELECT o.id, o.qty,
+       p.id, p.name
+FROM orders o
+JOIN products p ON p.id = o.product_id
+WHERE o.id = ?`</span>
+
+<span class="k">var</span> orderID, qty <span class="t">int64</span>
+<span class="k">var</span> productID <span class="t">int64</span>
+<span class="k">var</span> productName <span class="t">string</span>
+err := db.<span class="m">QueryRowContext</span>(ctx, q, id).<span class="m">Scan</span>(
+    &amp;orderID, &amp;qty,
+    &amp;productID, &amp;productName,
+)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">分次查詢 + 組裝（N 筆時）</span></div>
+<pre><span class="c">// 1. 查所有訂單</span>
+orders, err := <span class="m">listOrders</span>(ctx, db)
+
+<span class="c">// 2. 收集 productID 再一次 IN 查詢</span>
+ids := <span class="m">collectProductIDs</span>(orders)
+products, err := <span class="m">getProductsByIDs</span>(ctx, db, ids)
+pMap := <span class="m">toMap</span>(products)
+
+<span class="c">// 3. 組裝</span>
+<span class="k">for</span> i := <span class="k">range</span> orders {
+    orders[i].Product = pMap[orders[i].ProductID]
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>Migration：golang-migrate 與 goose</h3>
+      <p>Migration 工具讓 schema 的每一次變更都有對應的 <code>up</code>（套用）與 <code>down</code>（回滾）SQL 檔，版本號決定套用順序。在 CI 或應用程式啟動時呼叫 <code>migrate up</code>，確保 schema 永遠和程式碼同步。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># golang-migrate（以 SQLite 為例）</span>
+go install -tags 'sqlite' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
+
+<span class="c"># 建立新的 migration 檔</span>
+migrate create -ext sql -dir migrations -seq create_orders_table
+
+<span class="c"># 套用所有 pending migration</span>
+migrate -path migrations -database "sqlite://./dev.db" up
+
+<span class="c"># 回滾最後一版</span>
+migrate -path migrations -database "sqlite://./dev.db" down 1</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span><span class="file">migrations/000001_create_orders_table.up.sql</span></div>
+<pre><span class="k">CREATE TABLE</span> products (
+    id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    name  TEXT    NOT NULL,
+    stock INTEGER NOT NULL DEFAULT 0
+);
+
+<span class="k">CREATE TABLE</span> orders (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    qty        INTEGER NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);</pre>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 一句話心法</h3>
+        <p>Go 的資料庫操作沒有魔法：<b>每一條 SQL 都是你親手寫的，每一個錯誤都是你親手處理的</b>。交易的三步驟（BeginTx → defer Rollback → 最後 Commit）和 migration 的版本化習慣，是讓資料庫操作在生產環境可靠的最低配備。</p>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>實作 <code>PlaceOrder</code> 交易函式：在同一個 <code>*sql.Tx</code> 內依序執行「檢查庫存 → INSERT 訂單 → UPDATE 扣庫存」，任一步失敗就回滾並回傳錯誤。</li>
+        <li>在 <code>PlaceOrder</code> 中刻意讓 UPDATE 失敗（例如傳入不存在的 product_id），確認 <code>defer tx.Rollback()</code> 確實回滾，訂單資料表中沒有新增任何紀錄。</li>
+        <li>用 <code>golang-migrate</code> 或 <code>goose</code> 建立 <code>migrations/</code> 目錄，撰寫含 <code>products</code> 與 <code>orders</code> 兩張表的 up SQL 和對應的 down SQL。</li>
+        <li>執行 <code>migrate up</code>（或 <code>goose up</code>）套用 schema，再執行 <code>down 1</code> 確認回滾後資料表消失。</li>
+        <li>寫一個查詢訂單含商品名稱的函式，用 JOIN 在一條 SQL 取出，Scan 到包含 <code>OrderID</code>、<code>Qty</code>、<code>ProductName</code> 的 struct。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>defer tx.Rollback()</code> 要在 <code>BeginTx</code> 成功之後立刻寫，不要等到函式中間才 defer——這樣才能保證所有後續的 early return 都能觸發回滾。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d19c1"><span class="c-text">能解釋 defer tx.Rollback() 為何在 Commit 後是 no-op，這個慣例有什麼好處</span></li>
+      <li class="check"><input type="checkbox" data-check="d19c2"><span class="c-text">PlaceOrder 交易函式實作完成，失敗時確認不會有部分寫入殘留在資料庫</span></li>
+      <li class="check"><input type="checkbox" data-check="d19c3"><span class="c-text">用 migration 工具建立了版本化 schema，up 與 down 都測試過</span></li>
+      <li class="check"><input type="checkbox" data-check="d19c4"><span class="c-text">用 JOIN 一條查詢取出訂單含商品名稱，理解與 N+1 的差異</span></li>
+      <li class="check"><input type="checkbox" data-check="d19c5"><span class="c-text">知道交易邏輯應封裝在 repository/service 而非 handler</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/doc/database/execute-transactions" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Executing transactions</div>
+        <div class="r-desc">go.dev 官方說明 BeginTx / Commit / Rollback 的正確用法與慣例</div>
+      </a>
+      <a href="https://github.com/golang-migrate/migrate" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">golang-migrate</div>
+        <div class="r-desc">支援 SQLite、PostgreSQL 等多種 driver 的 migration 工具，CLI + Go library 雙用</div>
+      </a>
+      <a href="https://github.com/pressly/goose" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">pressly/goose</div>
+        <div class="r-desc">另一個主流 migration 工具，支援 SQL 與 Go 函式混用，嵌入程式啟動時執行</div>
+      </a>
+      <a href="https://use-the-index-luke.com/sql/join" target="_blank" rel="noopener">
+        <div class="r-kind">Article</div>
+        <div class="r-title">Use the Index, Luke · JOIN</div>
+        <div class="r-desc">深入理解 JOIN 效能與索引設計，手寫 SQL 時必備的底層認知</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-18.html"><span class="dir">← 上一天</span><span class="pg-title">Day 18 · 資料庫（一）· database/sql</span></a>
+      <a class="next" href="day-20.html"><span class="dir">下一天 →</span><span class="pg-title">Day 20 · 分層與基礎建設</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 19 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

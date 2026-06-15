@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 10 · 套件、模組與專案結構 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-10">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 10</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-09.html">← Day 09</a>
+      <a href="day-11.html">Day 11 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 10 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">套件、模組與專案結構</h1>
+    <p class="lede reveal">Go 的組織靠 <b>package</b> 與大小寫可見性，專案結構有社群慣例——掌握 <b>internal/</b> 邊界與 <b>modules</b>，讓程式碼邊界清晰、相依可重現。</p>
+    <div class="chips reveal">
+      <span class="chip">package</span>
+      <span class="chip">internal</span>
+      <span class="chip">modules</span>
+      <span class="chip">⏱ 1.5–2 hr</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>說明 <code>package</code> 宣告規則：一個資料夾一個 package，<b>大寫識別字匯出、小寫私有</b>。</li>
+      <li>讀懂 <code>go.mod</code> 的 <code>module path</code>、<code>go</code> 版本與 <code>require</code>，用 <code>go mod tidy</code> 維護相依。</li>
+      <li>用 <code>internal/</code> 資料夾強制限制套件只能被同模組引用，建立模組邊界。</li>
+      <li>規劃 <code>cmd/</code> + <code>internal/</code> 的基本專案佈局，說出何時不需要過度分層。</li>
+      <li>用 <code>go get</code> 引入外部套件，用語意化版本（semver）管理升級。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的模組系統靠慣例與 __init__.py；Go 靠語言規則與大小寫，更明確也更嚴格。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>module / package / __init__.py</code><small>資料夾加 __init__.py 成為 package</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>package（資料夾即 package）</code><small>不需要 __init__.py，資料夾名稱即 package 名稱</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>from myapp.utils import helper</code><small>用點分隔的路徑 import</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>import "github.com/user/myapp/utils"</code><small>完整 module path + 子目錄路徑</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>_private_func（慣例）</code><small>底線開頭為私有，僅靠慣例，無強制</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>大寫 = 匯出 / 小寫 = 私有</code><small>編譯器強制，跨 package 無法存取小寫識別字</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>pip install / PyPI / requirements.txt</code><small>套件管理，需額外工具鎖定版本</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>go get / pkg.go.dev / go.sum</code><small>內建，go.sum 加密雜湊確保重現性</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>package 與可見性：大小寫即 API</h3>
+      <p>Go 的可見性規則極為簡單：<b>識別字（函式、型別、常數、變數）首字母大寫則匯出（exported），小寫則只在同一 package 內可見</b>。不需要 <code>public</code>/<code>private</code> 關鍵字。一個資料夾對應一個 package，package 名稱通常與資料夾名稱相同（例外：<code>main</code>）。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">utils.py</span></div>
+<pre><span class="c"># 慣例：底線開頭為私有，無強制</span>
+<span class="k">def</span> <span class="m">PublicFunc</span>():   <span class="c"># 公開（僅慣例）</span>
+    <span class="k">pass</span>
+
+<span class="k">def</span> <span class="m">_private_func</span>():  <span class="c"># 私有（僅慣例）</span>
+    <span class="k">pass</span>
+
+<span class="k">class</span> <span class="t">User</span>:
+    <span class="k">def</span> <span class="m">__init__</span>(self):
+        self.Name = <span class="s">""</span>     <span class="c"># 公開</span>
+        self._age = <span class="n">0</span>       <span class="c"># 私有（慣例）</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">utils/utils.go</span></div>
+<pre><span class="k">package</span> utils
+
+<span class="c">// PublicFunc 匯出（可被其他 package 使用）</span>
+<span class="k">func</span> <span class="m">PublicFunc</span>() {}
+
+<span class="c">// privateFunc 私有（僅本 package 可用）</span>
+<span class="k">func</span> <span class="m">privateFunc</span>() {}
+
+<span class="k">type</span> <span class="t">User</span> <span class="k">struct</span> {
+    Name <span class="t">string</span>  <span class="c">// 匯出欄位</span>
+    age  <span class="t">int</span>     <span class="c">// 私有欄位，外部 package 無法存取</span>
+}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ package 宣告與資料夾名稱</div>
+        <p>每個 <code>.go</code> 檔案第一行都要宣告 <code>package 名稱</code>。同一資料夾下所有 <code>.go</code> 檔必須宣告相同的 package 名稱（測試檔例外，可加 <code>_test</code> 後綴）。<b>慣用法：package 名稱全小寫、簡短、無底線。</b></p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>module：go.mod 與相依管理</h3>
+      <p><code>go.mod</code> 是模組的身份證，記錄 module path（通常是 repo 路徑）、最低 Go 版本與所有直接相依。<code>go.sum</code> 記錄每個相依的加密雜湊，確保任何人在任何機器上都能還原完全相同的相依樹。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">go.mod</span></div>
+<pre>module github.com/myorg/myapp
+
+go 1.24
+
+require (
+    github.com/some/lib v1.3.2
+    golang.org/x/sync v0.7.0
+)</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 新增相依並更新 go.mod / go.sum</span>
+go get github.com/some/lib@v1.3.2
+
+<span class="c"># 整理相依：移除未使用、補上遺漏的</span>
+go mod tidy
+
+<span class="c"># 查看某相依為何存在</span>
+go mod why github.com/some/lib
+
+<span class="c"># 列出所有相依（含間接）</span>
+go list -m all</pre>
+      </div>
+      <p>語意化版本（semver）：<code>v1.2.3</code>（主版本.次版本.修補）。主版本號 &gt;= 2 時，import path 需加 <code>/v2</code>（例如 <code>github.com/foo/bar/v2</code>），這是 Go modules 的重大版本規則。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>internal/：強制邊界</h3>
+      <p><code>internal/</code> 是 Go 工具鏈內建的存取控制：<b>放在 <code>internal/</code> 目錄下的套件，只能被同一模組（或同一 <code>internal/</code> 父目錄下）的程式碼 import</b>。外部模組嘗試 import 會得到編譯錯誤，不是警告。這讓你能安心重構內部實作，不用擔心有人依賴你的私有 API。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 目錄結構示意</span>
+myapp/
+├── go.mod
+├── cmd/
+│   └── server/
+│       └── main.go          <span class="c"># 可 import internal/</span>
+└── internal/
+    ├── domain/
+    │   └── user.go          <span class="c"># 只有本模組可用</span>
+    └── store/
+        └── sqlite.go        <span class="c"># 只有本模組可用</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ internal 的存取範圍</div>
+        <p><code>a/b/internal/c</code> 只能被 <code>a/b</code> 及其子樹 import。若 <code>internal/</code> 直接在模組根目錄，整個模組都可 import，但外部模組不行。這個規則由編譯器強制執行，不依賴慣例。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>專案佈局慣例</h3>
+      <p>Go 沒有官方規定的目錄結構，但社群有廣泛採用的模式。<b>關鍵原則：剛開始不要過度結構化</b>——小專案從 flat（所有 .go 在根目錄）開始就好，等真的需要分層時再拆。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 中小型服務常見佈局</span>
+myapp/
+├── go.mod
+├── go.sum
+├── cmd/
+│   └── myapp/
+│       └── main.go      <span class="c"># 進入點，只做組裝與啟動</span>
+├── internal/
+│   ├── domain/          <span class="c"># 核心業務邏輯（User、Order 等）</span>
+│   │   └── user.go
+│   ├── http/            <span class="c"># HTTP handler（不是標準庫 net/http）</span>
+│   │   └── handler.go
+│   └── store/           <span class="c"># 資料庫存取層</span>
+│       └── sqlite.go
+└── pkg/                 <span class="c"># 可重用、可對外公開的套件（非必要）</span>
+    └── validate/</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ cmd/ 的作用</div>
+        <p><code>cmd/</code> 下可放多個應用程式進入點（例如 <code>cmd/server/</code> 與 <code>cmd/migrate/</code>），每個都是獨立的 <code>package main</code>。<code>main.go</code> 只負責「把 internal/ 的零件組起來並跑」，業務邏輯不應寫在 main。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Go 的可見性靠<b>大小寫</b>、邊界靠 <code>internal/</code>、相依靠 <code>go.mod</code>——三者合力，讓「什麼是 API、什麼是實作細節、依賴了什麼」<b>全都明確在程式碼中</b>，不靠慣例也不靠文件。別一開始就 over-structure，先讓程式跑起來，需要時再拆。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>把前幾天寫的程式碼拆成多個 package：建立 <code>utils/math.go</code>（放計算函式）和 <code>utils/format.go</code>（放格式化函式），在 <code>main.go</code> 中 import 並使用。</li>
+        <li>在 <code>utils/</code> 中同時定義一個大寫（匯出）函式與一個小寫（私有）函式，在 <code>main.go</code> 嘗試呼叫私有函式，確認編譯器報錯。</li>
+        <li>建立 <code>internal/config/</code> 放設定解析邏輯，再建立一個獨立目錄模擬「外部模組」嘗試 import 該 internal 套件，確認 Go 編譯器拒絕。</li>
+        <li>用 <code>go get github.com/google/uuid</code> 引入外部套件，在程式中生成一個 UUID 並印出；跑 <code>go mod tidy</code> 確認 <code>go.mod</code> 與 <code>go.sum</code> 正確更新。</li>
+        <li>練習 <code>go mod why github.com/google/uuid</code> 與 <code>go list -m all</code>，理解相依樹的輸出。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>import 路徑是從 <code>go.mod</code> 的 module path 開始的完整路徑，例如 module 是 <code>github.com/me/myapp</code>，那 <code>utils/</code> 的 import 路徑就是 <code>"github.com/me/myapp/utils"</code>。package 名稱（宣告在 .go 的第一行）不需要和資料夾名稱完全一樣，但慣例上應該相同。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d10c1"><span class="c-text">能說出 Go 大小寫可見性規則，並驗證小寫識別字跨 package 時的編譯錯誤</span></li>
+      <li class="check"><input type="checkbox" data-check="d10c2"><span class="c-text">讀得懂 <code>go.mod</code> 的每一行，能用 <code>go mod tidy</code> 整理相依</span></li>
+      <li class="check"><input type="checkbox" data-check="d10c3"><span class="c-text">能建立 <code>internal/</code> 套件，並驗證外部模組無法 import</span></li>
+      <li class="check"><input type="checkbox" data-check="d10c4"><span class="c-text">能畫出 <code>cmd/ + internal/</code> 的基本目錄結構，並說出各層的責任</span></li>
+      <li class="check"><input type="checkbox" data-check="d10c5"><span class="c-text">用 <code>go get</code> 成功引入並使用一個外部套件，<code>go.sum</code> 有正確更新</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/doc/code" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Organizing a Go module</div>
+        <div class="r-desc">官方文件，說明 Go 專案結構慣例與 module 組織原則</div>
+      </a>
+      <a href="https://go.dev/ref/mod" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Go Modules Reference</div>
+        <div class="r-desc">go.mod 語法、go get/tidy/why 指令完整參考</div>
+      </a>
+      <a href="https://go.dev/doc/effective_go#names" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Effective Go · Names</div>
+        <div class="r-desc">package 命名、匯出識別字命名慣例，地道 Go 的基礎</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">golang-standards/project-layout</div>
+        <div class="r-desc">社群常見佈局參考（非官方），了解後按需採用，小專案勿過度套用</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-09.html"><span class="dir">← 上一天</span><span class="pg-title">Day 09 · 並發進階：sync 與 context</span></a>
+      <a class="next" href="day-11.html"><span class="dir">下一天 →</span><span class="pg-title">Day 11 · 泛型 generics</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 10 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

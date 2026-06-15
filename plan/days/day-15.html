@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 15 · net/http 基礎 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-15">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 15</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-14.html">← Day 14</a>
+      <a href="day-16.html">Day 16 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 15 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">net/http 基礎</h1>
+    <p class="lede reveal">進入後端正題——Go 用標準庫的 <b>net/http</b> 就能寫正式服務，不一定需要框架。理解 <b>Handler 介面</b>、<b>ServeMux</b> 與 <b>middleware</b> 模式，這是後續所有 Web 開發的根基。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">net/http</span>
+      <span class="chip">Handler</span>
+      <span class="chip">middleware</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>http.ListenAndServe</code> 或 <code>http.Server</code> 起一個 HTTP server 並設定逾時。</li>
+      <li>理解 <code>http.Handler</code> 介面（<code>ServeHTTP</code>）與 <code>http.HandlerFunc</code> 的轉換關係。</li>
+      <li>用 <code>http.NewServeMux</code> 登記路由，知道 Go 1.22 對 ServeMux 的增強。</li>
+      <li>操作 <code>http.ResponseWriter</code> 寫 header / status code / JSON 回應，讀 <code>*http.Request</code> 的資訊。</li>
+      <li>寫一個 <code>func(http.Handler) http.Handler</code> 形式的 middleware（logging / recover）並鏈接使用。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Go 標準庫把 Python 需要 Flask/FastAPI + uvicorn 才能做到的事，用一個套件就完成了。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>Flask(__name__) / FastAPI()</code><small>建立 app 實例</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>http.NewServeMux() + http.Server{}</code><small>mux 處理路由，Server 管理連線與逾時</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@app.route("/path", methods=["GET"])</code><small>裝飾器登記路由</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>mux.HandleFunc("GET /path", handler)</code><small>Go 1.22+ 直接含 method，無需裝飾器</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@app.middleware("http") / decorator</code><small>ASGI middleware 或裝飾器</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>func(next http.Handler) http.Handler</code><small>高階函式包裝，型別明確、可組合</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>uvicorn main:app / gunicorn</code><small>需要額外 WSGI/ASGI server</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>http.ListenAndServe(":8080", mux)</code><small>標準庫內建 production-ready HTTP server</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>Handler 介面：Go HTTP 的基本單位</h3>
+      <p><code>http.Handler</code> 是一個只有一個方法的 interface。任何實作了 <code>ServeHTTP</code> 的型別都可以當成 handler。<code>http.HandlerFunc</code> 是函式型別，讓普通函式可以直接當 handler 用，省去定義新型別的麻煩。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">handler.go</span></div>
+<pre><span class="c">// net/http 套件中的定義（只需理解，不需自己寫）</span>
+<span class="k">type</span> <span class="t">Handler</span> <span class="k">interface</span> {
+    <span class="m">ServeHTTP</span>(<span class="t">ResponseWriter</span>, *<span class="t">Request</span>)
+}
+
+<span class="c">// HandlerFunc：函式型別，實作了 Handler 介面</span>
+<span class="k">type</span> <span class="t">HandlerFunc</span> <span class="k">func</span>(<span class="t">ResponseWriter</span>, *<span class="t">Request</span>)
+
+<span class="c">// 實際使用：兩種方式等價</span>
+<span class="k">func</span> <span class="m">helloHandler</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+    w.<span class="m">Write</span>([]<span class="t">byte</span>(<span class="s">"hello"</span>))
+}
+
+<span class="c">// 方式一：HandlerFunc 轉換</span>
+<span class="k">var</span> h <span class="t">http.Handler</span> = <span class="t">http.HandlerFunc</span>(<span class="m">helloHandler</span>)
+
+<span class="c">// 方式二：mux.HandleFunc 直接接受 func(w, r)（最常用）</span>
+mux.<span class="m">HandleFunc</span>(<span class="s">"/hello"</span>, <span class="m">helloHandler</span>)</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>Server 與 ServeMux</h3>
+      <p>正式服務<b>不要用</b> <code>http.ListenAndServe</code> 的便捷版，應該建立 <code>http.Server</code> 並設定逾時，否則可能遭受慢速連線攻擊。<code>http.NewServeMux()</code> 建立隔離的 mux（比全域 <code>http.DefaultServeMux</code> 更安全）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">main.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> (
+    <span class="s">"log"</span>
+    <span class="s">"net/http"</span>
+    <span class="s">"time"</span>
+)
+
+<span class="k">func</span> <span class="m">main</span>() {
+    mux := http.<span class="m">NewServeMux</span>()
+    mux.<span class="m">HandleFunc</span>(<span class="s">"GET /health"</span>, <span class="k">func</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+        w.<span class="m">WriteHeader</span>(http.StatusOK)
+        w.<span class="m">Write</span>([]<span class="t">byte</span>(<span class="s">"ok"</span>))
+    })
+
+    srv := &amp;<span class="t">http.Server</span>{
+        Addr:         <span class="s">":8080"</span>,
+        Handler:      mux,
+        ReadTimeout:  <span class="m">5</span> * time.Second,   <span class="c">// 讀取 request 的上限</span>
+        WriteTimeout: <span class="m">10</span> * time.Second,  <span class="c">// 寫入 response 的上限</span>
+        IdleTimeout:  <span class="m">120</span> * time.Second, <span class="c">// keep-alive 連線閒置上限</span>
+    }
+
+    log.<span class="m">Println</span>(<span class="s">"listening on :8080"</span>)
+    <span class="k">if</span> <span class="n">err</span> := srv.<span class="m">ListenAndServe</span>(); <span class="n">err</span> != <span class="k">nil</span> {
+        log.<span class="m">Fatal</span>(<span class="n">err</span>)
+    }
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>寫回應與讀 Request</h3>
+      <p><code>http.ResponseWriter</code> 是 interface，提供 <code>Header()</code>、<code>WriteHeader()</code>、<code>Write()</code>。順序很重要：<b>先設 Header，再 WriteHeader，最後 Write</b>。一旦呼叫了 <code>Write</code>，header 就已送出無法修改。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">response.go</span></div>
+<pre><span class="k">import</span> (
+    <span class="s">"encoding/json"</span>
+    <span class="s">"net/http"</span>
+)
+
+<span class="k">type</span> <span class="t">Product</span> <span class="k">struct</span> {
+    ID    <span class="t">int64</span>  <span class="s">`json:"id"`</span>
+    Name  <span class="t">string</span> <span class="s">`json:"name"`</span>
+    Price <span class="t">float64</span> <span class="s">`json:"price"`</span>
+}
+
+<span class="k">func</span> <span class="m">writeJSON</span>(w <span class="t">http.ResponseWriter</span>, status <span class="t">int</span>, v <span class="k">any</span>) {
+    w.<span class="m">Header</span>().<span class="m">Set</span>(<span class="s">"Content-Type"</span>, <span class="s">"application/json"</span>)
+    w.<span class="m">WriteHeader</span>(status)
+    json.<span class="m">NewEncoder</span>(w).<span class="m">Encode</span>(v) <span class="c">// 直接 stream 到 ResponseWriter</span>
+}
+
+<span class="k">func</span> <span class="m">getProductHandler</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+    <span class="c">// 讀 query 參數</span>
+    q := r.URL.<span class="m">Query</span>().<span class="m">Get</span>(<span class="s">"q"</span>)
+    _ = q
+
+    p := <span class="t">Product</span>{ID: <span class="m">1</span>, Name: <span class="s">"Gopher Doll"</span>, Price: <span class="m">9.99</span>}
+    <span class="m">writeJSON</span>(w, http.StatusOK, p)
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ json.NewEncoder vs json.Marshal</div>
+        <p><code>json.NewEncoder(w).Encode(v)</code> 直接串流寫入，不需先分配 <code>[]byte</code> buffer，適合 HTTP handler。<code>json.Marshal</code> 回傳 <code>[]byte</code>，適合需要在記憶體操作 JSON 的場景。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>Middleware：func(http.Handler) http.Handler</h3>
+      <p>Go 的 middleware 是一個接受 <code>http.Handler</code>、回傳 <code>http.Handler</code> 的函式。透過閉包在 handler 前後插入邏輯，可以<b>鏈式組合</b>多個 middleware。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">FastAPI middleware</span></div>
+<pre><span class="k">from</span> fastapi <span class="k">import</span> Request
+<span class="k">import</span> time
+
+<span class="n">@app</span>.middleware(<span class="s">"http"</span>)
+<span class="k">async def</span> <span class="m">log_middleware</span>(req, call_next):
+    start = time.<span class="m">time</span>()
+    res = <span class="k">await</span> <span class="m">call_next</span>(req)
+    elapsed = time.<span class="m">time</span>() - start
+    <span class="k">print</span>(elapsed)
+    <span class="k">return</span> res</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">middleware.go</span></div>
+<pre><span class="k">import</span> (
+    <span class="s">"log"</span>
+    <span class="s">"net/http"</span>
+    <span class="s">"time"</span>
+)
+
+<span class="k">func</span> <span class="m">Logging</span>(next <span class="t">http.Handler</span>) <span class="t">http.Handler</span> {
+    <span class="k">return</span> <span class="t">http.HandlerFunc</span>(
+        <span class="k">func</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+            start := time.<span class="m">Now</span>()
+            next.<span class="m">ServeHTTP</span>(w, r)
+            log.<span class="m">Printf</span>(<span class="s">"%s %s %v"</span>,
+                r.Method, r.URL.Path,
+                time.<span class="m">Since</span>(start))
+        })
+}</pre>
+        </div>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">鏈接多個 middleware</span></div>
+<pre><span class="k">func</span> <span class="m">Recover</span>(next <span class="t">http.Handler</span>) <span class="t">http.Handler</span> {
+    <span class="k">return</span> <span class="t">http.HandlerFunc</span>(<span class="k">func</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+        <span class="k">defer</span> <span class="k">func</span>() {
+            <span class="k">if</span> rv := recover(); rv != <span class="k">nil</span> {
+                w.<span class="m">WriteHeader</span>(http.StatusInternalServerError)
+            }
+        }()
+        next.<span class="m">ServeHTTP</span>(w, r)
+    })
+}
+
+<span class="c">// 鏈接：由外而內執行，Recover 最外層</span>
+handler := <span class="m">Recover</span>(<span class="m">Logging</span>(mux))</pre>
+      </div>
+      <div class="keynote reveal">
+        <h3>// net/http 的設計哲學</h3>
+        <p>Go 的 <code>net/http</code> 把 <b>Handler 介面</b>設計得極小（只有一個方法），讓組合變得自然。middleware 只是「包一層 handler 回傳新 handler」，沒有魔法。這個模式讓你完全掌控執行路徑，框架只是在這個基礎上加方便的包裝。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立一個新模組，起一個 HTTP server 在 <code>:8080</code>，登記 <code>GET /health</code> 回傳 JSON <code>{"status":"ok"}</code>，用 <code>curl http://localhost:8080/health</code> 確認。</li>
+        <li>寫一個 <code>Logging</code> middleware，記錄每次請求的 method、path、耗時，鏈接到你的 mux 上。</li>
+        <li>用 <code>http.Server</code> struct 替換 <code>http.ListenAndServe</code>，設定 <code>ReadTimeout</code>、<code>WriteTimeout</code>、<code>IdleTimeout</code>。</li>
+        <li>登記 <code>GET /echo</code>，讀取 query 參數 <code>?msg=hello</code>，回傳 JSON <code>{"echo":"hello"}</code>。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>用 <code>curl -v</code> 可以看到完整的 request/response header，確認 <code>Content-Type: application/json</code> 有正確設定。測試 middleware 時故意在某個 handler 裡加 <code>panic("test")</code>，確認 Recover middleware 能攔住不讓 server crash。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d15c1"><span class="c-text">能說出 <code>http.Handler</code> 介面的定義，以及 <code>HandlerFunc</code> 的角色</span></li>
+      <li class="check"><input type="checkbox" data-check="d15c2"><span class="c-text">用 <code>http.Server</code> struct 起 server 並設定三種逾時</span></li>
+      <li class="check"><input type="checkbox" data-check="d15c3"><span class="c-text">用 <code>json.NewEncoder(w).Encode(v)</code> 正確回傳 JSON（含 Content-Type header）</span></li>
+      <li class="check"><input type="checkbox" data-check="d15c4"><span class="c-text">寫出並鏈接一個 <code>func(http.Handler) http.Handler</code> 形式的 middleware</span></li>
+      <li class="check"><input type="checkbox" data-check="d15c5"><span class="c-text">說得出 Go 不需要額外 WSGI/ASGI server 的原因</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://pkg.go.dev/net/http" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">net/http 套件文件</div>
+        <div class="r-desc">完整 API 參考，Handler、ServeMux、Server、ResponseWriter 定義都在這裡</div>
+      </a>
+      <a href="https://go.dev/doc/articles/wiki/" target="_blank" rel="noopener">
+        <div class="r-kind">Tutorial</div>
+        <div class="r-title">Writing Web Applications</div>
+        <div class="r-desc">官方教學，用 net/http + html/template 從零打造 wiki，概念完整</div>
+      </a>
+      <a href="https://go.dev/blog/routing-enhancements" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Routing Enhancements for Go 1.22</div>
+        <div class="r-desc">官方部落格說明 ServeMux 的 method 與路徑模式增強，明天的路由基礎</div>
+      </a>
+      <a href="https://pkg.go.dev/encoding/json" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">encoding/json</div>
+        <div class="r-desc">Encoder/Decoder 串流 API 與 Marshal/Unmarshal 的完整說明</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-14.html"><span class="dir">← 上一天</span><span class="pg-title">Day 14 · 整合複習</span></a>
+      <a class="next" href="day-16.html"><span class="dir">下一天 →</span><span class="pg-title">Day 16 · 路由與輸入處理</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 15 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

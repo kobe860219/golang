@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 28 · CI 流水線 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-28">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 28</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-27.html">← Day 27</a>
+      <a href="day-29.html">Day 29 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 28 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">CI 流水線</h1>
+    <p class="lede reveal">每次 push 自動 <b>build / test / vet / lint</b>——讓品質有守門員。用 <b>GitHub Actions</b> 搭配官方 <code>actions/setup-go</code>（內建 module cache），從零到完整 CI 只需一個 YAML 檔。</p>
+    <div class="chips reveal">
+      <span class="chip">GitHub Actions</span>
+      <span class="chip">CI</span>
+      <span class="chip">lint</span>
+      <span class="chip">⏱ 1.5–2 hr</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>寫 <code>.github/workflows/ci.yml</code>，在 push / pull_request 自動觸發 build 與 test。</li>
+      <li>用 <code>actions/setup-go</code>（<code>cache: true</code>）讓 module cache 跨 run 重用，加速 CI。</li>
+      <li>跑 <code>go build ./...</code>、<code>go test -race -cover ./...</code>、<code>go vet ./...</code>；測試失敗自動阻擋 PR merge。</li>
+      <li>加入 <code>golangci-lint-action</code> 做靜態分析，把 lint 錯誤當 CI 失敗處理。</li>
+      <li>（選配）上傳覆蓋率報告、build &amp; push Docker image 到 registry。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">GitHub Actions 的概念完全一樣，差別只是把 <code>pytest</code> 換成 <code>go test</code>，把 <code>flake8/ruff</code> 換成 <code>golangci-lint</code>。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>actions/setup-python + pip install + pytest</code><small>CI 安裝直譯器、相依套件，再跑測試</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>actions/setup-go（cache:true）+ go test</code><small>setup-go 內建 module cache，go test 直接可跑</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>flake8 / ruff / mypy</code><small>lint + 型別檢查</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>golangci-lint（含 vet、staticcheck 等）</code><small>一個工具跑數十個 linter，action 版本內建 cache</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>tox / matrix（多 Python 版本）</code><small>matrix 策略跑不同版本組合</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>matrix.go-version: ["1.23", "1.24"]（選配）</code><small>Go 版本跨度通常小，多數專案只測最新兩版</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>workflow 結構</h3>
+      <p>一個 Go CI workflow 的最小可用結構：觸發條件 <code>on</code>、執行環境 <code>runs-on</code>、setup-go（含 cache）、再跑各種 <code>go</code> 指令。<code>actions/setup-go@v5</code> 的 <code>cache: true</code> 會自動快取 <code>$GOMODCACHE</code> 與 <code>$GOCACHE</code>，第二次 run 省掉大量下載時間。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">.github/workflows/ci.yml（基本骨架）</span></div>
+<pre>name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: <span class="s">"1.24"</span>
+          cache: <span class="k">true</span>   <span class="c"># 自動快取 module cache 與 build cache</span>
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test -race -cover ./...
+
+      - name: Vet
+        run: go vet ./...</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>build &amp; test：race detector + 覆蓋率</h3>
+      <p><code>go test -race</code> 開啟 <b>race detector</b>——以約 5-10x 執行時間換取<b>資料競爭偵測</b>，CI 是最適合開啟的地方（不影響本地開發速度）。<code>-cover</code> 輸出覆蓋率摘要；搭配 <code>-coverprofile=cover.out</code> 可上傳到 Codecov 等服務。<code>go vet ./...</code> 抓 printf format 不匹配、unreachable code 等常見錯誤，幾乎零成本。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 本地與 CI 跑相同指令</span>
+go build ./...
+go test -race -cover ./...
+go vet ./...
+
+<span class="c"># 產生覆蓋率報告（選配）</span>
+go test -coverprofile=cover.out ./...
+go tool cover -func=cover.out   <span class="c"># 印出每個函式的覆蓋率</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 測試失敗 = PR 擋住</div>
+        <p>GitHub Actions 只要 step 的 exit code 非 0 就標記為失敗。<code>go test</code> 失敗時 exit code = 1，所以<b>不需要任何額外設定</b>——測試壞掉自然擋 PR。在 GitHub 分支保護規則勾選「Require status checks to pass」即可。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>golangci-lint：一個 action 跑所有 linter</h3>
+      <p><code>golangci-lint</code> 整合數十個 linter（包含 <code>go vet</code>、<code>staticcheck</code>、<code>errcheck</code>、<code>gocritic</code> 等），<code>golangci-lint-action</code> 官方 action 內建 cache，不需要手動安裝。在專案根目錄放 <code>.golangci.yml</code> 設定要啟用哪些 linter 與例外規則。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang sh">.github/workflows/ci.yml（lint step）</span></div>
+<pre>      - name: Lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: v1.64.8
+          <span class="c"># 若有 .golangci.yml 會自動讀取</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang sh">.golangci.yml（最小設定）</span></div>
+<pre>linters:
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - unused
+    - gosimple
+
+linters-settings:
+  errcheck:
+    check-type-assertions: true
+
+issues:
+  exclude-rules:
+    - path: _test\.go
+      linters: [errcheck]</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>進階選配：覆蓋率上傳 &amp; image build</h3>
+      <p>基本 CI 跑通後可以往下擴充。<b>覆蓋率</b>：上傳 cover.out 到 Codecov，PR 自動顯示覆蓋率變化。<b>image build</b>：CI 通過後用 <code>docker/build-push-action</code> 推到 GHCR（GitHub Container Registry）。<b>GoReleaser</b>：tag push 時一行設定產生跨平台 binary release。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">.github/workflows/ci.yml（選配：覆蓋率 + image）</span></div>
+<pre>      <span class="c"># 選配：上傳覆蓋率到 Codecov</span>
+      - name: Upload coverage
+        uses: codecov/codecov-action@v4
+        with:
+          files: cover.out
+
+      <span class="c"># 選配：build &amp; push image（只在 main branch）</span>
+      - name: Login to GHCR
+        if: github.ref == <span class="s">'refs/heads/main'</span>
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        if: github.ref == <span class="s">'refs/heads/main'</span>
+        uses: docker/build-push-action@v5
+        with:
+          push: <span class="k">true</span>
+          tags: ghcr.io/${{ github.repository }}:latest</pre>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 一句話心法</h3>
+        <p>CI 不是「跑跑測試的自動化腳本」——它是<b>程式碼品質的守門員</b>。Go 的 build/test/vet/lint 四件套加起來在 CI 通常不超過兩分鐘，換來的是：任何人的任何 PR 都不能悄悄帶進 race condition、忽略 error return、或格式混亂的程式碼。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>在 capstone 專案建立 <code>.github/workflows/ci.yml</code>：設 <code>on: push/pull_request</code>、<code>actions/setup-go@v5</code>（<code>cache: true</code>、<code>go-version: "1.24"</code>），依序跑 <code>go build ./...</code>、<code>go test -race -cover ./...</code>、<code>go vet ./...</code>。</li>
+        <li>故意在某個函式裡寫一個必然失敗的斷言（如 <code>t.Fatalf("forced fail")</code>），push 觀察 GitHub Actions 紅燈；修掉後再 push 看綠燈回來。</li>
+        <li>加入 <code>golangci-lint-action@v6</code> step；建立 <code>.golangci.yml</code> 至少啟用 <code>errcheck</code>、<code>govet</code>、<code>staticcheck</code>；故意加一個忽略 error return 的呼叫，觀察 lint step 失敗。</li>
+        <li>在 <code>README.md</code> 加上 CI status badge（GitHub Actions badge URL 格式：<code>https://github.com/&lt;user&gt;/&lt;repo&gt;/actions/workflows/ci.yml/badge.svg</code>）。</li>
+        <li>（選配）加 <code>go test -coverprofile=cover.out</code> 並在後續 step 上傳到 Codecov，或加 image build step 在 main branch push 時推到 GHCR。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>actions/setup-go</code> 的 <code>cache: true</code> 靠 <code>go.sum</code> 計算快取 key——只要 go.sum 沒變，module download 完全跳過。若 CI 機器上的 Go 版本與 go.mod 裡的 <code>go</code> 指令不符，會收到警告但通常不影響 build；建議兩者保持一致。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d28c1"><span class="c-text">push 到 GitHub 後 Actions 自動觸發，build + test + vet 三個步驟全綠</span></li>
+      <li class="check"><input type="checkbox" data-check="d28c2"><span class="c-text">故意弄壞測試後看到紅燈，修掉後恢復綠燈——確認 CI 確實守門</span></li>
+      <li class="check"><input type="checkbox" data-check="d28c3"><span class="c-text"><code>golangci-lint</code> step 加入且通過，<code>.golangci.yml</code> 至少啟用三個 linter</span></li>
+      <li class="check"><input type="checkbox" data-check="d28c4"><span class="c-text">README 有 CI badge，能一眼看出目前 main branch 狀態</span></li>
+      <li class="check"><input type="checkbox" data-check="d28c5"><span class="c-text">能說清楚 <code>-race</code> flag 的作用，以及為何適合在 CI 而非每次本地開發都開</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://docs.github.com/en/actions/use-cases-and-examples/building-and-testing/building-and-testing-go" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Building and testing Go（GitHub Docs）</div>
+        <div class="r-desc">官方教學，含 matrix、caching、Docker build 的完整範例</div>
+      </a>
+      <a href="https://github.com/actions/setup-go" target="_blank" rel="noopener">
+        <div class="r-kind">GitHub</div>
+        <div class="r-title">actions/setup-go</div>
+        <div class="r-desc">setup-go 官方 repo，cache 選項、go-version-file 用法說明</div>
+      </a>
+      <a href="https://github.com/golangci/golangci-lint-action" target="_blank" rel="noopener">
+        <div class="r-kind">GitHub</div>
+        <div class="r-title">golangci-lint-action</div>
+        <div class="r-desc">官方 action，內建 cache，支援 .golangci.yml 設定檔</div>
+      </a>
+      <a href="https://goreleaser.com/quick-start/" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">GoReleaser</div>
+        <div class="r-desc">tag push 時自動產生跨平台 binary + changelog + GitHub Release</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-27.html"><span class="dir">← 上一天</span><span class="pg-title">Day 27 · 容器化</span></a>
+      <a class="next" href="day-29.html"><span class="dir">下一天 →</span><span class="pg-title">Day 29 · 文件與打磨</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 28 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

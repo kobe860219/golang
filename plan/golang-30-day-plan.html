@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Python → Go · 30 天上手計畫</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>路線圖</span>
+    </div>
+    <div class="pager-mini">
+      <a href="index.html">每日總覽 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span>~/career $</span>
+      <b>python</b><span class="arrow">--migrate-to--&gt;</span><b style="color:var(--violet)">go</b>
+      <span style="color:var(--faint)">--days 30</span>
+    </div>
+    <h1 class="reveal"><span class="py">Python</span> → <span class="go">Go</span><br>30 天上手計畫</h1>
+    <p class="lede reveal">給已經有後端底子的你。這 30 天的重點<b>不是學寫程式</b>，而是把既有的心智模型（HTTP、DB、並發、分層）<b>翻譯到 Go 的世界觀</b>，並接受 Go 刻意的極簡：少抽象、少魔法、明確至上。</p>
+    <div class="chips reveal">
+      <span class="chip">每日 <b>1.5–2 hr</b></span>
+      <span class="chip">Go <b>1.24+</b></span>
+      <span class="chip">IDE <b>GoLand / VS Code</b></span>
+      <span class="chip">產出 <b>業界級 API portfolio</b></span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Mental Model · 心智轉換</div>
+    <h2 class="reveal">先翻譯，再學語法</h2>
+    <p class="section-sub reveal">這比任何語法都重要。Go 是<strong style="color:var(--text)">靜態強型別、編譯式</strong>語言，但它的哲學和 C#／Java 也不同——<strong style="color:var(--text)">沒有繼承、沒有例外、沒有 DI 容器</strong>。先把你已經會的東西對應過去。</p>
+
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">你已經會</span><code>list comprehension / map / filter</code><small>資料轉換與過濾</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">對應到</span><code>for range + append · slices 套件</code><small>Go 沒有 comprehension，改用明確迴圈（更直白）</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">你已經會</span><code>async / await（coroutine）</code><small>非同步 I/O</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">對應到</span><code>goroutine + channel（CSP）</code><small>不是 async/await——用通訊共享記憶體，投報率最高，務必練熟</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">你已經會</span><code>try / except / raise</code><small>例外處理</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">對應到</span><code>error 回傳值 · if err != nil</code><small>error 是普通的值，顯式處理——最大的心智轉換</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">你已經會</span><code>class 繼承 · @dataclass</code><small>物件導向</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">對應到</span><code>struct + interface + embedding</code><small>組合勝過繼承；interface 隱式實作</small></div>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>在 Python 你靠例外與動態彈性；在 Go，<b>error 是普通回傳值、並發靠 goroutine、設計靠小 interface</b>。善用 <span class="mono">if err != nil</span>、<span class="mono">defer</span>、隱式介面，寫出來的程式碼自然就有 Go 味——少了魔法，多了可預期。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Roadmap · 四週節奏</div>
+    <h2 class="reveal">30 天 build pipeline</h2>
+    <p class="section-sub reveal">每天一個明確主題，時間少就縮小當天範圍、別跳過。第三週開始邊學邊把作品做出來。<strong style="color:var(--text)">勾選框會記住你的進度</strong>（與每日總覽同步）。</p>
+
+    <div class="progress reveal">
+      <span class="count"><b id="done-count">0</b> / 30 天</span>
+      <div class="bar"><div class="fill" id="progress-fill"></div></div>
+      <button class="reset" id="reset-btn" type="button">重設</button>
+    </div>
+
+    <div class="timeline">
+      <div class="week reveal">
+        <div class="node">01</div>
+        <div class="week-head"><h3>語言核心 · 建立 Go 直覺</h3><span class="week-days">Day 1–7</span></div>
+        <p>把既有的程式概念翻譯到 Go，接受零值、多回傳、組合與隱式介面，最後用 error 處理收尾。</p>
+        <div class="days">
+          <label class="day"><input type="checkbox" data-day="1"><div class="day-body"><div class="day-top"><span class="day-num">DAY 01</span><span class="day-title">環境與第一支程式</span></div><p class="day-detail">go toolchain、go.mod 模組、package main、gofmt／go vet，go build 產生單一靜態執行檔。</p><div class="day-tags"><span>go mod</span><span>go run</span><span>gofmt</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="2"><div class="day-body"><div class="day-top"><span class="day-num">DAY 02</span><span class="day-title">型別、變數與基本語法</span></div><p class="day-detail">var 與 :=、基本型別與零值（zero value）、顯式型別轉換、常數 iota、字串與 rune／byte、fmt 格式化。</p><div class="day-tags"><span>zero value</span><span>:=</span><span>iota</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="3"><div class="day-body"><div class="day-top"><span class="day-num">DAY 03</span><span class="day-title">流程控制與函式</span></div><p class="day-detail">if／switch、只有 for 一種迴圈、多回傳值與命名回傳、可變參數、defer（對照 try/finally）。</p><div class="day-tags"><span>for</span><span>multi-return</span><span>defer</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="4"><div class="day-body"><div class="day-top"><span class="day-num">DAY 04</span><span class="day-title">slice、map 與複合型別</span></div><p class="day-detail">slice 底層（len／cap／append）、map、array、range——對照 Python list 與 dict 的差異與陷阱。</p><div class="day-tags"><span>slice</span><span>map</span><span>range</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="5"><div class="day-body"><div class="day-top"><span class="day-num">DAY 05</span><span class="day-title">struct 與方法</span></div><p class="day-detail">struct、value vs pointer receiver、embedding（組合而非繼承）、struct tags——對照 class/dataclass。</p><div class="day-tags"><span>struct</span><span>receiver</span><span>embedding</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="6"><div class="day-body"><div class="day-top"><span class="day-num">DAY 06</span><span class="day-title">interface</span></div><p class="day-detail">隱式實作（不用 implements）、小介面設計、any、type assertion／type switch、io.Reader/Writer。</p><div class="day-tags"><span>interface</span><span>type switch</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="7"><div class="day-body"><div class="day-top"><span class="day-num">DAY 07</span><span class="day-title">error 處理 ★</span></div><p class="day-detail">error 是值、if err != nil、fmt.Errorf 與 %w 包裝、errors.Is／As、自訂 error、panic／recover 的時機。把 try/except 的直覺整個翻過來。</p><div class="day-tags"><span>error ★</span><span>%w</span><span>errors.Is</span></div></div></label>
+        </div>
+      </div>
+
+      <div class="week reveal">
+        <div class="node">02</div>
+        <div class="week-head"><h3>進階特性 · 工程習慣</h3><span class="week-days">Day 8–14</span></div>
+        <p>補上 Go 的招牌並發、泛型、標準庫與測試習慣。週末能舒服讀懂大部分 Go。</p>
+        <div class="days">
+          <label class="day"><input type="checkbox" data-day="8"><div class="day-body"><div class="day-top"><span class="day-num">DAY 08</span><span class="day-title">goroutine 與 channel ★</span></div><p class="day-detail">goroutine、channel（buffered／unbuffered）、select、close、range over channel。用 CSP 思考並發——Go 的超能力。</p><div class="day-tags"><span>goroutine ★</span><span>channel</span><span>select</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="9"><div class="day-body"><div class="day-top"><span class="day-num">DAY 09</span><span class="day-title">並發進階：sync 與 context</span></div><p class="day-detail">sync.WaitGroup、Mutex／RWMutex、context.Context（取消／逾時／傳值）、-race 競態偵測。</p><div class="day-tags"><span>WaitGroup</span><span>Mutex</span><span>context</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="10"><div class="day-body"><div class="day-top"><span class="day-num">DAY 10</span><span class="day-title">套件、模組與專案結構</span></div><p class="day-detail">package 組織、大寫匯出的可見性、internal/、go.mod／go.sum、語意化版本與 go 工具。</p><div class="day-tags"><span>package</span><span>internal</span><span>modules</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="11"><div class="day-body"><div class="day-top"><span class="day-num">DAY 11</span><span class="day-title">泛型 generics</span></div><p class="day-detail">type parameters、constraints（comparable、constraints 套件）、泛型函式與型別，何時該用、何時別用。</p><div class="day-tags"><span>generics</span><span>constraints</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="12"><div class="day-body"><div class="day-top"><span class="day-num">DAY 12</span><span class="day-title">標準庫巡禮與 JSON</span></div><p class="day-detail">strings／strconv／time、encoding/json（struct tags）、os／io／bufio、slices／maps（1.21+）。標準庫就很夠用。</p><div class="day-tags"><span>encoding/json</span><span>slices</span><span>time</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="13"><div class="day-body"><div class="day-top"><span class="day-num">DAY 13</span><span class="day-title">測試入門 ★</span></div><p class="day-detail">testing 套件、go test、table-driven tests、t.Run 子測試、testify、覆蓋率與 benchmark。對照 pytest。</p><div class="day-tags"><span>testing ★</span><span>table-driven</span><span>benchmark</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="14"><div class="day-body"><div class="day-top"><span class="day-num">DAY 14</span><span class="day-title">整合複習</span></div><p class="day-detail">寫幾個小 kata，用測試重構第 1–2 週的程式碼，導入 go vet／staticcheck／golangci-lint。</p><div class="day-tags"><span>refactor</span><span>lint</span><span>review</span></div></div></label>
+        </div>
+      </div>
+
+      <div class="week reveal">
+        <div class="node">03</div>
+        <div class="week-head"><h3>Web 後端（net/http + DB）· 你的主場</h3><span class="week-days">Day 15–21</span></div>
+        <p>進入後端正題。用標準庫的 net/http 與 database/sql 打骨架，<strong style="color:var(--text)">本週開始動手把作品做出來</strong>。</p>
+        <div class="days">
+          <label class="day"><input type="checkbox" data-day="15"><div class="day-body"><div class="day-top"><span class="day-num">DAY 15</span><span class="day-title">net/http 基礎</span></div><p class="day-detail">http.Server、Handler／HandlerFunc、ServeMux（Go 1.22 增強路由）、middleware 概念、Request／ResponseWriter。</p><div class="day-tags"><span>net/http</span><span>Handler</span><span>middleware</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="16"><div class="day-body"><div class="day-top"><span class="day-num">DAY 16</span><span class="day-title">路由與輸入處理</span></div><p class="day-detail">Go 1.22 method+pattern 路由與 wildcards、解析 JSON body、查詢參數、DTO 與實體分離。也看一眼 chi／gin。</p><div class="day-tags"><span>routing</span><span>JSON</span><span>DTO</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="17"><div class="day-body"><div class="day-top"><span class="day-num">DAY 17</span><span class="day-title">依賴組裝與設定</span></div><p class="day-detail">Go 沒有 DI 容器：用 struct + interface 做建構式注入、在 main 明確組裝；env／flag 設定。對照 C# DI。</p><div class="day-tags"><span>wiring</span><span>no-DI</span><span>config</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="18"><div class="day-body"><div class="day-top"><span class="day-num">DAY 18</span><span class="day-title">資料庫（一）· database/sql</span></div><p class="day-detail">database/sql、driver（pgx／sqlite）、連線池、Query／Exec、Scan、prepared statements，sqlc／sqlx 簡介。</p><div class="day-tags"><span>database/sql</span><span>pool</span><span>scan</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="19"><div class="day-body"><div class="day-top"><span class="day-num">DAY 19</span><span class="day-title">資料庫（二）· 交易與 migration</span></div><p class="day-detail">交易（Begin／Commit／Rollback）、context、關聯查詢，migration（golang-migrate／goose）。</p><div class="day-tags"><span>transaction</span><span>migration</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="20"><div class="day-body"><div class="day-top"><span class="day-num">DAY 20</span><span class="day-title">分層與基礎建設</span></div><p class="day-detail">handler → service → repository 分層、結構化日誌 log/slog、設定、error handling middleware。建立專案骨架。</p><div class="day-tags"><span>layering</span><span>slog</span><span>config</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="21"><div class="day-body"><div class="day-top"><span class="day-num">DAY 21</span><span class="day-title">專案核心 endpoints</span></div><p class="day-detail">Product／Inventory／Order 三聚合，建立訂單時扣庫存，加上查詢、分頁、過濾。</p><div class="day-tags"><span>REST</span><span>pagination</span><span>filtering</span></div></div></label>
+        </div>
+      </div>
+
+      <div class="week reveal">
+        <div class="node">04</div>
+        <div class="week-head"><h3>做成業界水準 · 收尾</h3><span class="week-days">Day 22–30</span></div>
+        <p>把作品從「能跑」拉到「能放上履歷」：驗證、認證、測試、容器化、CI，最後自我 review。</p>
+        <div class="days">
+          <label class="day"><input type="checkbox" data-day="22"><div class="day-body"><div class="day-top"><span class="day-num">DAY 22</span><span class="day-title">驗證與一致的回應</span></div><p class="day-detail">go-playground/validator、統一錯誤處理、把自訂 error 對應到 HTTP status，一致的 JSON error envelope。</p><div class="day-tags"><span>validator</span><span>error response</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="23"><div class="day-body"><div class="day-top"><span class="day-num">DAY 23</span><span class="day-title">認證與授權</span></div><p class="day-detail">JWT（golang-jwt）產生與驗證、auth middleware、用 context 帶 user、角色與權限。</p><div class="day-tags"><span>JWT</span><span>middleware</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="24"><div class="day-body"><div class="day-top"><span class="day-num">DAY 24</span><span class="day-title">設定與可觀測性</span></div><p class="day-detail">環境別設定、secrets 管理、slog 結構化日誌豐富化、request／correlation id——讓問題在 log 裡查得到。</p><div class="day-tags"><span>config</span><span>secrets</span><span>slog</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="25"><div class="day-body"><div class="day-top"><span class="day-num">DAY 25</span><span class="day-title">單元測試（service 層）</span></div><p class="day-detail">用手寫 mock 或 gomock／mockery 隔離相依，table-driven 涵蓋邊界條件與 error 路徑，而非只測 happy path。</p><div class="day-tags"><span>unit test</span><span>mock</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="26"><div class="day-body"><div class="day-top"><span class="day-num">DAY 26</span><span class="day-title">整合測試 ★</span></div><p class="day-detail">net/http/httptest 啟動真實 handler、搭配測試用資料庫（testcontainers／sqlite），做端到端 API 測試。</p><div class="day-tags"><span>httptest</span><span>integration ★</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="27"><div class="day-body"><div class="day-top"><span class="day-num">DAY 27</span><span class="day-title">容器化</span></div><p class="day-detail">多階段 Dockerfile（distroless／scratch、極小映像）、docker-compose 帶資料庫、健康檢查 endpoint。</p><div class="day-tags"><span>Dockerfile</span><span>distroless</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="28"><div class="day-body"><div class="day-top"><span class="day-num">DAY 28</span><span class="day-title">CI 流水線</span></div><p class="day-detail">GitHub Actions：build → test → vet → lint 自動跑，（選配）publish image。</p><div class="day-tags"><span>GitHub Actions</span><span>CI</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="29"><div class="day-body"><div class="day-top"><span class="day-num">DAY 29</span><span class="day-title">文件與打磨</span></div><p class="day-detail">寫好 README 與架構決策、godoc 註解、OpenAPI（swag／手寫）文件、跑 golangci-lint 清掉死碼。</p><div class="day-tags"><span>README</span><span>godoc</span></div></div></label>
+          <label class="day"><input type="checkbox" data-day="30"><div class="day-body"><div class="day-top"><span class="day-num">DAY 30</span><span class="day-title">自我 code review 與收尾 ★</span></div><p class="day-detail">對照 Effective Go 與 Go Code Review Comments 做最後重構，寫一段回顧，並規劃下一步（gRPC、微服務、進階並發）。</p><div class="day-tags"><span>code review ★</span><span>retro</span></div></div></label>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Deliverable · 業界感小作品</div>
+    <h2 class="reveal">不要做 To-Do List</h2>
+    <p class="section-sub reveal">選一個你的後端背景能駕馭、又能展示完整工程能力的題目。功能不必多，<strong style="color:var(--text)">架構要對</strong>。</p>
+
+    <div class="project reveal">
+      <div class="project-top">
+        <span class="label">PROJECT · REST API</span>
+        <h3>訂單／庫存管理 API</h3>
+        <p>三個聚合：商品（Product）、庫存（Inventory）、訂單（Order）。提供建立訂單時扣庫存、查詢、分頁、過濾等 endpoints。重點不在功能多寡，而在於它能展示面試官與 senior 真正在看的工程能力——而且用標準庫就能做到。</p>
+      </div>
+      <div class="project-body">
+        <div class="checklist-title">刻意展示這些（= 業界水準的拆分點）</div>
+        <ul class="checklist">
+          <li>分層架構<small>handler → service → repository + DTO</small></li>
+          <li>database/sql + migrations<small>資料層與版本化</small></li>
+          <li>明確依賴組裝<small>建構式注入，無 DI 容器</small></li>
+          <li>輸入驗證<small>go-playground/validator</small></li>
+          <li>統一錯誤回應<small>自訂 error → HTTP status</small></li>
+          <li>JWT 認證<small>保護 endpoints</small></li>
+          <li>slog 結構化日誌<small>可觀測性</small></li>
+          <li>單元 + 整合測試<small>httptest 至少一條端到端</small></li>
+          <li>多階段 Dockerfile<small>極小映像、打包交付</small></li>
+          <li>GitHub Actions CI<small>行有餘力加分</small></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="notes">
+      <div class="note reveal">
+        <div class="n">⚠ 別過早最佳化</div>
+        <p>微服務、gRPC、CQRS 那些等你站穩再說。先讓它能跑、測試會過、結構乾淨——這三件事比花俏的架構更有說服力。Go 的文化就是「夠用就好」。</p>
+      </div>
+      <div class="note reveal">
+        <div class="n">⚠ 查資料的姿勢</div>
+        <p>不確定的設計，先翻 <b>Effective Go</b> 與 <b>Go Code Review Comments</b>，再搜「Go best practices 2026」。README 寫清楚架構決策，這份作品就有分量。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ build succeeded</span> · 30 days → portfolio-ready · <a href="index.html">進入每日總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

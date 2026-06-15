@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 16 · 路由與輸入處理 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-16">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 16</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-15.html">← Day 15</a>
+      <a href="day-17.html">Day 17 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 16 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">路由與輸入處理</h1>
+    <p class="lede reveal">Go 1.22 的 <b>net/http</b> 路由已支援 method 與路徑模式，內建就能做 RESTful 路由。今天學解析 <b>JSON body</b>、<b>路徑參數</b>、<b>query string</b>，以及用 <b>DTO</b> 把輸入層與 domain 分離。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">routing</span>
+      <span class="chip">JSON</span>
+      <span class="chip">DTO</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 Go 1.22 路由語法（<code>"GET /products/{id}"</code>）登記含 method 與路徑參數的路由，並用 <code>r.PathValue("id")</code> 取值。</li>
+      <li>用 <code>json.NewDecoder(r.Body).Decode(&amp;dto)</code> 解析 JSON request body，並用 <code>DisallowUnknownFields</code> 拒絕多餘欄位。</li>
+      <li>用 <code>r.URL.Query().Get("key")</code> 讀取 query string 參數（含分頁參數）。</li>
+      <li>設計 request / response DTO struct（含 <code>json</code> tag），與 domain 實體保持分離。</li>
+      <li>說出何時該引入 chi、gin 或 echo，以及標準庫路由的適用邊界。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">FastAPI 靠型別標注自動解析輸入；Go 靠 struct + Decoder 明確宣告，更透明也更可控。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / FastAPI</span><code>@app.get("/products/{id}")</code><small>路徑參數，自動轉型別</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go 1.22+</span><code>mux.HandleFunc("GET /products/{id}", h)</code><small><code>r.PathValue("id")</code> 取字串，手動轉型別</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / FastAPI</span><code>async def h(page: int = Query(1))</code><small>query 參數自動綁定</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>r.URL.Query().Get("page")</code><small>手動讀取再用 strconv 轉型</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / FastAPI</span><code>async def h(body: ProductIn)</code><small>pydantic model 自動解析 + 驗證</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>json.NewDecoder(r.Body).Decode(&amp;dto)</code><small>手動 decode，驗證邏輯自己寫（或 Day 22 引入 validator）</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / FastAPI</span><code>response_model=ProductOut</code><small>回應 schema 與輸入分離</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>type ProductResponse struct { … json tag }</code><small>DTO struct 明確定義輸出欄位，與 domain 實體分離</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>Go 1.22 路由：method + 路徑模式</h3>
+      <p>Go 1.22 讓 <code>ServeMux</code> 支援在 pattern 中直接指定 HTTP method（<code>"GET /path"</code>）與路徑萬用字元（<code>{id}</code>、<code>{rest...}</code>）。不再需要在 handler 裡手動判斷 <code>r.Method</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">routes.go</span></div>
+<pre><span class="k">func</span> <span class="m">registerRoutes</span>(mux *<span class="t">http.ServeMux</span>) {
+    <span class="c">// method + 路徑：GET /products</span>
+    mux.<span class="m">HandleFunc</span>(<span class="s">"GET /products"</span>, <span class="m">listProducts</span>)
+
+    <span class="c">// 路徑參數：{id} 是具名萬用字元</span>
+    mux.<span class="m">HandleFunc</span>(<span class="s">"GET /products/{id}"</span>, <span class="m">getProduct</span>)
+
+    <span class="c">// POST：接收 JSON body</span>
+    mux.<span class="m">HandleFunc</span>(<span class="s">"POST /products"</span>, <span class="m">createProduct</span>)
+
+    <span class="c">// 尾部萬用字元：{rest...} 匹配剩餘所有路徑</span>
+    mux.<span class="m">HandleFunc</span>(<span class="s">"GET /files/{rest...}"</span>, <span class="m">serveFile</span>)
+}
+
+<span class="k">func</span> <span class="m">getProduct</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+    <span class="c">// r.PathValue 取路徑參數（回傳 string）</span>
+    idStr := r.<span class="m">PathValue</span>(<span class="s">"id"</span>)
+    id, <span class="n">err</span> := strconv.<span class="m">ParseInt</span>(idStr, <span class="m">10</span>, <span class="m">64</span>)
+    <span class="k">if</span> <span class="n">err</span> != <span class="k">nil</span> {
+        http.<span class="m">Error</span>(w, <span class="s">"invalid id"</span>, http.StatusBadRequest)
+        <span class="k">return</span>
+    }
+    _ = id <span class="c">// 繼續從 store 查詢...</span>
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 精確比對優先</div>
+        <p>Go 1.22 ServeMux 的比對規則：<b>精確路徑</b>優先於<b>路徑前綴</b>，同樣精確則 <b>method 限定</b>優先於<b>無 method 限定</b>。<code>"GET /products/{id}"</code> 不會匹配 <code>POST /products/123</code>，會自動回 405 Method Not Allowed。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>解析輸入：JSON body 與 query string</h3>
+      <p>Go 的輸入解析是<b>顯式的</b>：你決定從哪裡讀、讀成什麼型別、如何處理錯誤。<code>DisallowUnknownFields</code> 讓 API 在收到未知欄位時直接回錯，避免靜默忽略造成的 bug。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">decode.go</span></div>
+<pre><span class="k">import</span> (
+    <span class="s">"encoding/json"</span>
+    <span class="s">"net/http"</span>
+    <span class="s">"strconv"</span>
+)
+
+<span class="c">// 解析 JSON body</span>
+<span class="k">func</span> <span class="m">decodeJSON</span>[T <span class="k">any</span>](r *<span class="t">http.Request</span>, dst *<span class="t">T</span>) <span class="t">error</span> {
+    dec := json.<span class="m">NewDecoder</span>(r.Body)
+    dec.<span class="m">DisallowUnknownFields</span>() <span class="c">// 多餘欄位直接報錯</span>
+    <span class="k">return</span> dec.<span class="m">Decode</span>(dst)
+}
+
+<span class="c">// 解析分頁 query 參數</span>
+<span class="k">func</span> <span class="m">parsePagination</span>(r *<span class="t">http.Request</span>) (page, limit <span class="t">int</span>) {
+    page = <span class="m">1</span>
+    limit = <span class="m">20</span>
+    q := r.URL.<span class="m">Query</span>()
+    <span class="k">if</span> v := q.<span class="m">Get</span>(<span class="s">"page"</span>); v != <span class="s">""</span> {
+        <span class="k">if</span> n, <span class="n">err</span> := strconv.<span class="m">Atoi</span>(v); <span class="n">err</span> == <span class="k">nil</span> &amp;&amp; n &gt; <span class="m">0</span> {
+            page = n
+        }
+    }
+    <span class="k">if</span> v := q.<span class="m">Get</span>(<span class="s">"limit"</span>); v != <span class="s">""</span> {
+        <span class="k">if</span> n, <span class="n">err</span> := strconv.<span class="m">Atoi</span>(v); <span class="n">err</span> == <span class="k">nil</span> &amp;&amp; n &gt; <span class="m">0</span> &amp;&amp; n &lt;= <span class="m">100</span> {
+            limit = n
+        }
+    }
+    <span class="k">return</span>
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>DTO 與 domain 實體分離</h3>
+      <p>DTO（Data Transfer Object）是 API 層的合約，domain 實體是業務邏輯的核心。兩者分開的理由：<b>API 欄位可能不等於資料庫欄位</b>（例如密碼只在 request DTO 中、在 response DTO 中不出現）；<b>不同版本的 API 可以共用同一個 domain 實體</b>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">dto.go</span></div>
+<pre><span class="k">package</span> api
+
+<span class="c">// Request DTO：客戶端送來的資料</span>
+<span class="k">type</span> <span class="t">CreateProductRequest</span> <span class="k">struct</span> {
+    Name  <span class="t">string</span>  <span class="s">`json:"name"`</span>
+    Price <span class="t">float64</span> <span class="s">`json:"price"`</span>
+}
+
+<span class="c">// Response DTO：回傳給客戶端的資料</span>
+<span class="k">type</span> <span class="t">ProductResponse</span> <span class="k">struct</span> {
+    ID        <span class="t">int64</span>   <span class="s">`json:"id"`</span>
+    Name      <span class="t">string</span>  <span class="s">`json:"name"`</span>
+    Price     <span class="t">float64</span> <span class="s">`json:"price"`</span>
+    CreatedAt <span class="t">string</span>  <span class="s">`json:"created_at"`</span>
+}
+
+<span class="c">// Domain 實體（在 domain package，不依賴 api package）</span>
+<span class="c">// type Product struct { ID int64; Name string; Price float64; CreatedAt time.Time }</span></pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">handler.go</span></div>
+<pre><span class="k">func</span> <span class="m">createProduct</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+    <span class="k">var</span> req <span class="t">CreateProductRequest</span>
+    <span class="k">if</span> <span class="n">err</span> := <span class="m">decodeJSON</span>(r, &amp;req); <span class="n">err</span> != <span class="k">nil</span> {
+        http.<span class="m">Error</span>(w, <span class="s">"invalid request body"</span>, http.StatusBadRequest)
+        <span class="k">return</span>
+    }
+
+    <span class="c">// 基本欄位驗證（Day 22 改用 validator 套件）</span>
+    <span class="k">if</span> req.Name == <span class="s">""</span> || req.Price &lt;= <span class="m">0</span> {
+        http.<span class="m">Error</span>(w, <span class="s">"name and price are required"</span>, http.StatusUnprocessableEntity)
+        <span class="k">return</span>
+    }
+
+    <span class="c">// 轉換到 domain 並呼叫 service...（省略）</span>
+    resp := <span class="t">ProductResponse</span>{ID: <span class="m">1</span>, Name: req.Name, Price: req.Price}
+    w.<span class="m">Header</span>().<span class="m">Set</span>(<span class="s">"Content-Type"</span>, <span class="s">"application/json"</span>)
+    w.<span class="m">WriteHeader</span>(http.StatusCreated)
+    json.<span class="m">NewEncoder</span>(w).<span class="m">Encode</span>(resp)
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>框架取捨：何時需要 chi / gin / echo</h3>
+      <p>Go 1.22 後，標準庫路由已能處理大多數 RESTful API 需求。但在特定情境下，輕量框架能省不少重複代碼。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">標準庫：適合的場景</span></div>
+<pre><span class="c">// 適合：
+// - 路由規則簡單（&lt;20 個端點）
+// - 不需要路由群組 / 前綴
+// - middleware 數量少
+// - 想保持零相依
+
+mux := http.<span class="m">NewServeMux</span>()
+mux.<span class="m">HandleFunc</span>(<span class="s">"GET /api/v1/products"</span>, h)
+mux.<span class="m">HandleFunc</span>(<span class="s">"POST /api/v1/products"</span>, h)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">chi：適合的場景</span></div>
+<pre><span class="c">// 適合：
+// - 需要路由群組 / 前綴
+// - 多層 middleware 且需要清楚分層
+// - 想要 URL 參數的便利 API
+// - 輕量（100% 相容 net/http）
+
+r := chi.<span class="m">NewRouter</span>()
+r.<span class="m">Use</span>(<span class="m">middleware.Logger</span>)
+r.<span class="m">Route</span>(<span class="s">"/api/v1"</span>, <span class="k">func</span>(r chi.<span class="t">Router</span>) {
+    r.<span class="m">Get</span>(<span class="s">"/products"</span>, h)
+    r.<span class="m">Post</span>(<span class="s">"/products"</span>, h)
+})</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ gin / echo 的定位</div>
+        <p><b>gin</b> 與 <b>echo</b> 提供更多內建功能（binding、validation、render），但<b>不相容 net/http Handler 介面</b>，引入後較難換掉。建議從標準庫或 chi 開始，有具體痛點再考慮遷移。</p>
+      </div>
+      <div class="keynote reveal">
+        <h3>// DTO 的本質</h3>
+        <p>DTO 不只是「把 JSON 裝進 struct」，它是 <b>API 合約的程式碼化</b>。request DTO 定義你接受什麼、response DTO 定義你保證回傳什麼。把 DTO 和 domain 實體分開，讓你可以自由演進 API 格式，而不會牽動業務邏輯層——這是後端服務可維護性的重要基礎。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>在昨天的 server 基礎上，用 Go 1.22 路由登記三個端點：<code>GET /products</code>（列表）、<code>GET /products/{id}</code>（單筆）、<code>POST /products</code>（建立）。</li>
+        <li>在 <code>GET /products/{id}</code> handler 中，用 <code>r.PathValue("id")</code> 取 id，用 <code>strconv.ParseInt</code> 轉型；若 id 非數字，回 <code>400 Bad Request</code> 含 JSON 錯誤訊息。</li>
+        <li>在 <code>POST /products</code> handler 中，用 <code>json.NewDecoder(r.Body).Decode</code> 解析 <code>CreateProductRequest</code> DTO；JSON 格式錯誤時回 <code>400</code>，必填欄位缺漏時回 <code>422 Unprocessable Entity</code>。</li>
+        <li>在 <code>GET /products</code> handler 中，解析 <code>?page=1&amp;limit=20</code> 的分頁參數，回傳含分頁資訊的 JSON（<code>{"data": [], "page": 1, "limit": 20}</code>）。</li>
+        <li>用 <code>curl -X POST -H "Content-Type: application/json" -d '{"name":"Gopher","price":9.99}' http://localhost:8080/products</code> 測試，確認回 201 Created；再用 <code>-d '{"name":"","unknown_field":true}'</code> 測試驗證邏輯。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>建議新增一個 <code>writeError(w, status, msg)</code> 輔助函式，統一 JSON 錯誤格式（<code>{"error":"..."}</code>），避免每個 handler 重複寫 <code>w.Header().Set</code> + <code>json.NewEncoder</code>。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d16c1"><span class="c-text">用 Go 1.22 路由語法正確登記含 method 與路徑參數的端點</span></li>
+      <li class="check"><input type="checkbox" data-check="d16c2"><span class="c-text">用 <code>r.PathValue</code> 取路徑參數並正確處理轉型錯誤</span></li>
+      <li class="check"><input type="checkbox" data-check="d16c3"><span class="c-text">用 <code>json.NewDecoder + DisallowUnknownFields</code> 解析 request body，區分格式錯誤與驗證錯誤</span></li>
+      <li class="check"><input type="checkbox" data-check="d16c4"><span class="c-text">設計 request / response DTO struct 並與 domain 實體分離</span></li>
+      <li class="check"><input type="checkbox" data-check="d16c5"><span class="c-text">能說出標準庫路由的適用邊界，以及何時該引入 chi</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://pkg.go.dev/net/http#ServeMux" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">net/http ServeMux</div>
+        <div class="r-desc">1.22 路由模式的完整規格，含萬用字元、精確比對與 method 限定的說明</div>
+      </a>
+      <a href="https://go.dev/blog/routing-enhancements" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Routing Enhancements for Go 1.22</div>
+        <div class="r-desc">官方部落格，用範例解釋新路由語法的設計決策與遷移方式</div>
+      </a>
+      <a href="https://github.com/go-chi/chi" target="_blank" rel="noopener">
+        <div class="r-kind">Library</div>
+        <div class="r-title">go-chi/chi</div>
+        <div class="r-desc">100% 相容 net/http 的輕量路由器，需要路由群組時的首選</div>
+      </a>
+      <a href="https://pkg.go.dev/encoding/json#Decoder.DisallowUnknownFields" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">json.Decoder.DisallowUnknownFields</div>
+        <div class="r-desc">說明為何嚴格解析輸入能及早發現客戶端 bug，避免靜默忽略</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-15.html"><span class="dir">← 上一天</span><span class="pg-title">Day 15 · net/http 基礎</span></a>
+      <a class="next" href="day-17.html"><span class="dir">下一天 →</span><span class="pg-title">Day 17 · 依賴組裝與設定</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 16 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

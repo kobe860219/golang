@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 13 · 測試入門 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-13">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 13</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-12.html">← Day 12</a>
+      <a href="day-14.html">Day 14 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 13 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">測試入門</h1>
+    <p class="lede reveal">Go 內建測試框架，<b>table-driven</b> 是社群標準寫法——今天養成測試習慣，先測試保護再重構，這是 senior 工程師的基本功。</p>
+    <div class="chips reveal">
+      <span class="chip star">testing</span>
+      <span class="chip">table-driven</span>
+      <span class="chip">benchmark</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>testing</code> 套件與 <code>go test ./...</code> 跑測試，理解 <code>_test.go</code> 慣例。</li>
+      <li>寫出 <code>TestXxx(t *testing.T)</code> 並用 <code>t.Errorf</code> / <code>t.Fatalf</code> 報告失敗。</li>
+      <li>掌握 table-driven + <code>t.Run</code> 子測試寫法，覆蓋多個輸入與 error 路徑。</li>
+      <li>選用 <code>testify</code>（<code>require</code> vs <code>assert</code>）讓斷言更簡潔。</li>
+      <li>執行 <code>go test -cover</code> 看覆蓋率，寫 <code>BenchmarkX</code> 並用 <code>go test -bench</code> 跑基準測試。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的 pytest 生態與 Go testing 套件目標一致，但 Go 把測試工具直接內建在工具鏈，零設定即可跑。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>pytest test_foo.py</code><small>第三方框架，需安裝</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>go test ./...</code><small>內建工具鏈，零安裝，遞迴跑所有套件</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@pytest.mark.parametrize</code><small>參數化測試裝飾器</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>table-driven tests + t.Run</code><small>用 struct slice 驅動，社群標準慣例</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>assert x == y（pytest 增強）</code><small>失敗訊息自動展開</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>t.Errorf / testify require.Equal</code><small>標準庫手動描述 + 可選 testify</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>pytest -k pattern / --cov</code><small>過濾測試 / 覆蓋率</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>go test -run Pattern / -cover</code><small>正規表示式篩選，-coverprofile 輸出報告</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>基本測試：_test.go 與 TestXxx</h3>
+      <p>測試檔命名為 <code>foo_test.go</code>，函式名以 <code>Test</code> 開頭，接收 <code>*testing.T</code>。<code>t.Errorf</code> 繼續跑其餘測試；<code>t.Fatalf</code> 立即中止當前測試函式。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">test_math.py</span></div>
+<pre><span class="k">def</span> <span class="m">add</span>(a, b):
+    <span class="k">return</span> a + b
+
+<span class="k">def</span> <span class="m">test_add</span>():
+    <span class="k">assert</span> <span class="m">add</span>(<span class="n">1</span>, <span class="n">2</span>) == <span class="n">3</span>
+    <span class="k">assert</span> <span class="m">add</span>(<span class="n">0</span>, <span class="n">0</span>) == <span class="n">0</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">math_test.go</span></div>
+<pre><span class="k">package</span> math
+
+<span class="k">import</span> <span class="s">"testing"</span>
+
+<span class="k">func</span> <span class="m">TestAdd</span>(t *<span class="t">testing.T</span>) {
+    got := <span class="m">Add</span>(<span class="n">1</span>, <span class="n">2</span>)
+    <span class="k">if</span> got != <span class="n">3</span> {
+        t.<span class="m">Errorf</span>(<span class="s">"Add(1,2) = %d, want 3"</span>, got)
+    }
+}</pre>
+        </div>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>go test ./...                 <span class="c"># 遞迴跑所有套件</span>
+go test -v ./...              <span class="c"># 顯示每個測試名稱（verbose）</span>
+go test -run TestAdd ./...    <span class="c"># 只跑名稱含 TestAdd 的測試</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>Table-Driven Tests：社群標準寫法</h3>
+      <p>用 <code>struct slice</code> 定義測試案例，再 <code>for _, tt := range tests</code> 迭代，搭配 <code>t.Run(tt.name, ...)</code> 建立子測試。失敗時訊息精確到哪個 case，重跑只需 <code>-run TestXxx/case-name</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">math_test.go</span></div>
+<pre><span class="k">func</span> <span class="m">TestAdd</span>(t *<span class="t">testing.T</span>) {
+    tests := []<span class="k">struct</span> {
+        name    <span class="t">string</span>
+        a, b    <span class="t">int</span>
+        want    <span class="t">int</span>
+        wantErr <span class="t">bool</span>
+    }{
+        {<span class="s">"正數相加"</span>, <span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="k">false</span>},
+        {<span class="s">"含零"</span>, <span class="n">0</span>, <span class="n">0</span>, <span class="n">0</span>, <span class="k">false</span>},
+        {<span class="s">"負數"</span>, -<span class="n">1</span>, <span class="n">5</span>, <span class="n">4</span>, <span class="k">false</span>},
+    }
+
+    <span class="k">for</span> _, tt := <span class="k">range</span> tests {
+        t.<span class="m">Run</span>(tt.name, <span class="k">func</span>(t *<span class="t">testing.T</span>) {
+            got := <span class="m">Add</span>(tt.a, tt.b)
+            <span class="k">if</span> got != tt.want {
+                t.<span class="m">Errorf</span>(<span class="s">"Add(%d,%d) = %d, want %d"</span>,
+                    tt.a, tt.b, got, tt.want)
+            }
+        })
+    }
+}</pre>
+      </div>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">test_math.py</span></div>
+<pre><span class="k">import</span> pytest
+
+@pytest.mark.<span class="m">parametrize</span>(<span class="s">"a,b,want"</span>, [
+    (<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>),
+    (<span class="n">0</span>, <span class="n">0</span>, <span class="n">0</span>),
+    (-<span class="n">1</span>, <span class="n">5</span>, <span class="n">4</span>),
+])
+<span class="k">def</span> <span class="m">test_add</span>(a, b, want):
+    <span class="k">assert</span> <span class="m">add</span>(a, b) == want</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">math_test.go</span></div>
+<pre><span class="c">// Go 慣例：struct slice + t.Run</span>
+<span class="k">for</span> _, tt := <span class="k">range</span> tests {
+    t.<span class="m">Run</span>(tt.name, <span class="k">func</span>(t *<span class="t">testing.T</span>) {
+        got := <span class="m">Add</span>(tt.a, tt.b)
+        <span class="k">if</span> got != tt.want {
+            t.<span class="m">Errorf</span>(<span class="s">"got %d"</span>, got)
+        }
+    })
+}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 平行子測試的 tt 捕獲問題</div>
+        <p>若在子測試內呼叫 <code>t.Parallel()</code>，Go 1.22 之前需先 <code>tt := tt</code> 建立區域變數，避免 closure 捕獲到迴圈最後一個值。Go 1.22 起迴圈變數語意已修正，不再需要。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>testify：更簡潔的斷言（可選）</h3>
+      <p><code>github.com/stretchr/testify</code> 是社群最廣泛使用的測試輔助庫。<code>require</code> 失敗即停止（等同 Fatalf）；<code>assert</code> 繼續執行（等同 Errorf）。選一個用即可，不要混用。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>go get github.com/stretchr/testify</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">math_test.go</span></div>
+<pre><span class="k">import</span> (
+    <span class="s">"testing"</span>
+    <span class="s">"github.com/stretchr/testify/require"</span>
+)
+
+<span class="k">func</span> <span class="m">TestDivide</span>(t *<span class="t">testing.T</span>) {
+    result, err := <span class="m">Divide</span>(<span class="n">10</span>, <span class="n">2</span>)
+    require.<span class="m">NoError</span>(t, err)          <span class="c">// 有 error 就立刻停</span>
+    require.<span class="m">Equal</span>(t, <span class="n">5</span>, result)      <span class="c">// 值不對也立刻停</span>
+
+    _, err = <span class="m">Divide</span>(<span class="n">10</span>, <span class="n">0</span>)
+    require.<span class="m">Error</span>(t, err)            <span class="c">// 預期要有 error</span>
+    require.<span class="m">Contains</span>(t, err.<span class="m">Error</span>(), <span class="s">"zero"</span>)
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>覆蓋率、Benchmark 與 Fuzzing 一瞥</h3>
+      <p><code>go test -cover</code> 印出行覆蓋率；<code>-coverprofile</code> 搭配 <code>go tool cover -html</code> 可視化看哪些行沒測到。<code>BenchmarkX</code> 讓你量化效能；<code>FuzzX</code> 自動產生邊緣輸入測試穩健性。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>go test -cover ./...                      <span class="c"># 印出覆蓋率百分比</span>
+go test -coverprofile=cover.out ./...
+go tool cover -html=cover.out             <span class="c"># 瀏覽器開報告</span>
+
+go test -bench=. ./...                    <span class="c"># 跑所有 Benchmark</span>
+go test -bench=BenchmarkAdd -benchmem ./... <span class="c"># 含記憶體分配</span></pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">math_test.go</span></div>
+<pre><span class="c">// Benchmark：b.N 由框架自動調整迭代次數</span>
+<span class="k">func</span> <span class="m">BenchmarkAdd</span>(b *<span class="t">testing.B</span>) {
+    <span class="k">for</span> i := <span class="k">range</span> b.N {
+        <span class="m">Add</span>(i, i+<span class="n">1</span>)
+    }
+}
+
+<span class="c">// Fuzz（Go 1.18+）：框架自動變異輸入找 panic / crash</span>
+<span class="k">func</span> <span class="m">FuzzAdd</span>(f *<span class="t">testing.F</span>) {
+    f.<span class="m">Add</span>(<span class="n">1</span>, <span class="n">2</span>) <span class="c">// seed corpus</span>
+    f.<span class="m">Fuzz</span>(<span class="k">func</span>(t *<span class="t">testing.T</span>, a, b <span class="t">int</span>) {
+        <span class="m">Add</span>(a, b) <span class="c">// 只要不 panic 就算通過</span>
+    })
+}</pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p><b>table-driven + t.Run</b> 是 Go 社群公認的 senior 測試寫法：一個函式覆蓋所有路徑、失敗訊息精確到 case、子測試可單獨重跑。<b>先寫測試保護，再重構</b>——這才是長期維護的底氣。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>為前幾天寫的某個函式（如 Day 11 的 <code>Max</code> 或 Day 12 的 JSON 解析）建立 <code>_test.go</code>，用 table-driven 覆蓋至少 4 個正常路徑。</li>
+        <li>在同一個 table 加入一個<b> error 路徑</b>案例（如除以零、無效 JSON），驗證函式確實回傳 error 且訊息正確。</li>
+        <li>安裝 <code>testify</code>，把原本的 <code>t.Errorf</code> 改成 <code>require.Equal</code>，比較兩者在失敗時的訊息可讀性。</li>
+        <li>執行 <code>go test -cover ./...</code> 查看覆蓋率，再用 <code>-coverprofile + go tool cover -html</code> 看視覺化報告。</li>
+        <li>為 <code>Add</code> 或 <code>Sum</code> 寫一個 <code>BenchmarkXxx</code>，執行 <code>go test -bench=. -benchmem</code> 並讀懂輸出的 <code>ns/op</code>、<code>B/op</code>。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>t.Run</code> 子測試名稱有空格時，<code>go test -run</code> 要用底線 <code>_</code> 替代，例如 <code>-run TestAdd/正數_相加</code>。覆蓋率低不代表程式壞——先補 error 路徑的測試通常最有價值。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d13c1"><span class="c-text">能建立 <code>_test.go</code> 並用 <code>go test ./...</code> 成功跑通</span></li>
+      <li class="check"><input type="checkbox" data-check="d13c2"><span class="c-text">寫出 table-driven + <code>t.Run</code> 子測試，覆蓋正常與 error 路徑</span></li>
+      <li class="check"><input type="checkbox" data-check="d13c3"><span class="c-text">說得出 <code>require</code> 與 <code>assert</code>（testify）的差別</span></li>
+      <li class="check"><input type="checkbox" data-check="d13c4"><span class="c-text">跑過 <code>go test -cover</code> 並看懂覆蓋率數字</span></li>
+      <li class="check"><input type="checkbox" data-check="d13c5"><span class="c-text">寫過 <code>BenchmarkXxx</code> 並用 <code>-bench</code> 執行，讀懂 <code>ns/op</code></span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/wiki/TableDrivenTests" target="_blank" rel="noopener">
+        <div class="r-kind">Wiki</div>
+        <div class="r-title">Table Driven Tests</div>
+        <div class="r-desc">官方 Wiki，table-driven 寫法的完整說明與範例</div>
+      </a>
+      <a href="https://go.dev/doc/tutorial/add-a-test" target="_blank" rel="noopener">
+        <div class="r-kind">Tutorial</div>
+        <div class="r-title">Add a test（go.dev/doc）</div>
+        <div class="r-desc">官方入門教學，從零開始加測試，適合第一次接觸</div>
+      </a>
+      <a href="https://pkg.go.dev/testing" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">testing 套件</div>
+        <div class="r-desc">T / B / F 三種型別的完整 API，含 Helper、Cleanup、TempDir</div>
+      </a>
+      <a href="https://github.com/stretchr/testify" target="_blank" rel="noopener">
+        <div class="r-kind">Library</div>
+        <div class="r-title">stretchr/testify</div>
+        <div class="r-desc">require / assert / mock / suite，Go 社群最廣用的測試輔助庫</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-12.html"><span class="dir">← 上一天</span><span class="pg-title">Day 12 · 標準庫巡禮與 JSON</span></a>
+      <a class="next" href="day-14.html"><span class="dir">下一天 →</span><span class="pg-title">Day 14 · 整合複習</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 13 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

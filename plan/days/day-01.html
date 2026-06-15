@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 01 · 環境與第一支程式 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-01">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 01</b>
+    </div>
+    <div class="pager-mini">
+      <span>← 起點</span>
+      <a href="day-02.html">Day 02 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 01 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Go 直覺</span>
+    </div>
+    <h1 class="day-title reveal">環境與第一支程式</h1>
+    <p class="lede reveal">把 <b>go run / build</b> 跑通，認識 <b>Go modules</b>（go.mod）與 <b>package main</b>。Go 的工具鏈極簡——一個 <code>go</code> 指令搞定編譯、測試、格式化、相依管理，今天先讓它在你手上轉起來。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">go toolchain</span>
+      <span class="chip">go.mod</span>
+      <span class="chip">gofmt</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>go version</code> / <code>go env</code> 確認安裝，知道 GOROOT、GOPATH、module cache 各是什麼。</li>
+      <li>用 <code>go mod init</code> 建立模組，看懂 <code>go.mod</code> 對應 Python 的什麼角色。</li>
+      <li>用 <code>go run</code> 執行、<code>go build</code> 產生<b>單一靜態執行檔</b>。</li>
+      <li>理解 <code>package main</code> + <code>func main()</code> 是程式進入點。</li>
+      <li>養成 <code>gofmt</code> / <code>go vet</code> 的反射動作——Go 只有一種格式。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Go 的工具鏈是 Python 多個工具的綜合體，而且更統一。先建立對照，後面會輕鬆很多。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>python script.py</code><small>直接跑直譯</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>go run .</code><small>先編譯再執行（編譯式、靜態型別）</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>venv + pip + requirements.txt</code><small>環境與相依</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>go modules（go.mod / go.sum）</code><small>無需 venv，相依鎖在 go.sum</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>PyPI · pip install</code><small>套件來源</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>pkg.go.dev · go get</code><small>直接從 git repo 拉，無中央索引也行</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>if __name__ == "__main__"</code><small>程式進入點</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>package main · func main()</code><small>固定慣例，編譯器找它當入口</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>確認環境</h3>
+      <p>Go 不需要 venv——一個全域安裝 + 每個專案一份 <code>go.mod</code> 就夠了。出問題第一個看 <code>go env</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 版本與環境</span>
+go version
+go env GOROOT GOPATH GOMODCACHE</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>第一支程式</h3>
+      <p>先 <code>go mod init</code> 建立模組（module path 通常是 repo 路徑），再寫 <code>main.go</code>。<code>go run .</code> 會編譯整個套件再執行。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>go mod init example/hello
+go run .</pre>
+      </div>
+      <p>對照 Python 直接寫在檔案頂層，Go 規定程式要放進 <b>package</b>、進入點固定是 <code>main</code> 套件的 <code>main</code> 函式：</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">script.py</span></div>
+<pre><span class="k">print</span>(<span class="s">"Hello, world"</span>)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">main.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> <span class="s">"fmt"</span>
+
+<span class="k">func</span> <span class="m">main</span>() {
+    fmt.<span class="m">Println</span>(<span class="s">"Hello, world"</span>)
+}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 沒有未使用的 import / 變數</div>
+        <p>Go 編譯器會把<b>未使用的 import 或區域變數</b>直接當成錯誤擋下來——不是警告，是錯誤。一開始會不習慣，但這正是 Go 讓程式碼保持乾淨的方式。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>讀懂 go.mod</h3>
+      <p>這是模組的核心設定檔，等於 Python 的 <code>pyproject.toml</code> + <code>requirements.txt</code> + lock 檔（搭配 <code>go.sum</code>）。剛建立時很乾淨：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">go.mod</span></div>
+<pre>module example/hello
+
+go 1.24</pre>
+      </div>
+      <p>之後 <code>go get github.com/some/pkg</code> 會新增 <code>require</code> 行；<code>go mod tidy</code> 會自動補齊/清掉相依並更新 <code>go.sum</code>。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>build：單一靜態執行檔</h3>
+      <p>Go 的殺手鐧：<code>go build</code> 產生<b>一個</b>不依賴 runtime 的執行檔，丟到伺服器就能跑（部署超簡單，第 27 天容器化會體會到）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>go build -o hello       <span class="c"># 產生 ./hello（Windows 為 hello.exe）</span>
+./hello                  <span class="c"># 直接執行，無需安裝任何東西</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">05</span>gofmt / go vet：Go 的文化</h3>
+      <p>Go 社群<b>沒有格式之爭</b>——<code>gofmt</code> 是唯一標準（多用 <code>goimports</code> 連 import 一起整理）。<code>go vet</code> 抓常見可疑寫法。把它們設成存檔自動執行。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>gofmt -w .              <span class="c"># 就地格式化整個目錄</span>
+go vet ./...            <span class="c"># 靜態檢查所有套件</span></pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Python 給你很多選擇，Go 刻意<b>只給你一條路</b>：一種格式、一個工具、明確的進入點。少了選擇，反而讓你專注在問題本身——這就是 Go 的工程哲學。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立資料夾，<code>go mod init example/hello</code>，寫出 Hello world 並 <code>go run .</code> 成功。</li>
+        <li>改寫成：用 <code>fmt.Scanln(&amp;name)</code> 讀使用者名字，再用 <code>fmt.Printf("Hi, %s\n", name)</code> 打招呼。</li>
+        <li>故意宣告一個沒用到的變數或 import，看編譯器如何把它當錯誤擋下來。</li>
+        <li><code>go build</code> 產生執行檔並直接執行它。</li>
+        <li>把程式碼排版弄亂，再跑 <code>gofmt -w .</code> 看它自動還原；接著跑 <code>go vet ./...</code>。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>Go 的錯誤訊息通常會直接點出檔案與行號，例如 <code>declared and not used</code>。照著訊息改，幾秒就解。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d1c1"><span class="c-text">Go 安裝確認完成，看得懂 go env 的關鍵路徑</span></li>
+      <li class="check"><input type="checkbox" data-check="d1c2"><span class="c-text">能用 go mod init + go run 跑出第一支程式</span></li>
+      <li class="check"><input type="checkbox" data-check="d1c3"><span class="c-text">說得出 go.mod / go.sum 對應 Python 的哪些檔案</span></li>
+      <li class="check"><input type="checkbox" data-check="d1c4"><span class="c-text">用 go build 產生並執行單一執行檔</span></li>
+      <li class="check"><input type="checkbox" data-check="d1c5"><span class="c-text">跑過 gofmt 與 go vet</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/doc/tutorial/getting-started" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Getting Started</div>
+        <div class="r-desc">官方入門，從安裝到第一個模組</div>
+      </a>
+      <a href="https://go.dev/tour/" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">A Tour of Go</div>
+        <div class="r-desc">瀏覽器即可練的官方互動教學</div>
+      </a>
+      <a href="https://go.dev/doc/effective_go" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Effective Go</div>
+        <div class="r-desc">寫出地道 Go 的必讀，往後常回來翻</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">IDE 設定</div>
+        <div class="r-desc">GoLand 或 VS Code + Go 擴充（gopls），二選一</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <span class="disabled"><span class="dir">← 上一天</span><span class="pg-title">這是起點</span></span>
+      <a class="next" href="day-02.html"><span class="dir">下一天 →</span><span class="pg-title">Day 02 · 型別、變數與基本語法</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 01 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

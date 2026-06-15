@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 30 · 自我 code review 與收尾 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-30">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 30</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-29.html">← Day 29</a>
+      <a href="../index.html">✓ 完成</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 30 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">自我 code review 與收尾</h1>
+    <p class="lede reveal">對照 <b>Effective Go</b> 與 <b>Go Code Review Comments</b> 做最後重構，寫下這 30 天的回顧，並規劃下一步——gRPC、微服務，或深入並發模式。</p>
+    <div class="chips reveal">
+      <span class="chip star">⏱ 1.5–2 hr</span>
+      <span class="chip">code review</span>
+      <span class="chip">retro</span>
+      <span class="chip">next steps</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>依 Go 慣用法 <b>checklist</b> 自我 review 整個 capstone，逐項評分並修正至少 3 項。</li>
+      <li>跑 <code>go test -race ./...</code> 確認無資料競態，讓專案達到<b>可放履歷的品質標準</b>。</li>
+      <li>寫一份 200 字以上的<b>專案回顧（retro）</b>：學到什麼、卡在哪、Python → Go 的心智轉換收穫。</li>
+      <li>列出未來 3 個進階主題與一個可執行的小目標，規劃<b>下一步學習路線</b>。</li>
+      <li>把 capstone push 到 <b>GitHub</b>，整理 README 讓它成為真正的 portfolio 作品。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <div class="note reveal">
+      <div class="n">ⓘ 收尾與展望</div>
+      <p>今天是第 30 天，<b>沒有新語法需要對應</b>——重點在用這 30 天學到的 Go 慣用法重新審視整個專案，找出還可以更地道的地方，並把這段旅程整理成未來繼續成長的起點。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>Go review checklist：逐項過一遍</h3>
+      <p>自我 review 時，依下列清單逐項確認。不需要追求完美，<b>找到三件能改善的事並修掉</b>，遠比看完清單卻不動手更有價值。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">capstone self-review checklist</span></div>
+<pre><span class="c">// Error 處理</span>
+<span class="c">// [ ] 所有 error 都有處理，沒有 _ = someFunc() 裸拋</span>
+<span class="c">// [ ] error 用 fmt.Errorf("...: %w", err) 包裝，保留 unwrap 鏈</span>
+<span class="c">// [ ] sentinel error 用 errors.Is/As 比對，不比字串</span>
+
+<span class="c">// 變數與命名</span>
+<span class="c">// [ ] 無未使用的變數或 import（編譯器已擋，但 blank identifier 濫用？）</span>
+<span class="c">// [ ] 縮寫符合慣用法：ID 非 Id、URL 非 Url、HTTP 非 Http</span>
+<span class="c">// [ ] 迴圈變數不過短（i 可以，但 idx 通常更清楚）</span>
+
+<span class="c">// Context</span>
+<span class="c">// [ ] context.Context 是所有 I/O 函式的第一個參數</span>
+<span class="c">// [ ] 沒有把 context 存進 struct（只傳不存）</span>
+
+<span class="c">// Goroutine 與並發</span>
+<span class="c">// [ ] 每個 goroutine 都有明確的退出條件，不會洩漏</span>
+<span class="c">// [ ] go test -race ./... 無資料競態</span>
+<span class="c">// [ ] channel 有人讀才有人寫，無死鎖</span>
+
+<span class="c">// Interface 設計</span>
+<span class="c">// [ ] interface 定義在使用端（handler/service）而非實作端（repository）</span>
+<span class="c">// [ ] interface 小且聚焦（≤5 個方法），符合 io.Reader / io.Writer 精神</span>
+
+<span class="c">// 資源管理</span>
+<span class="c">// [ ] 開啟的檔案、DB rows、HTTP body 都有 defer Close()</span>
+<span class="c">// [ ] DB 連線用 connection pool，不每次建立新連線</span>
+
+<span class="c">// 測試與品質</span>
+<span class="c">// [ ] service 層有 table-driven test，涵蓋 error 路徑</span>
+<span class="c">// [ ] 無硬寫在程式碼裡的 secret（密碼、token、API key）</span>
+<span class="c">// [ ] 分層乾淨：handler 不直接碰 DB，service 不知道 HTTP</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>最後重構：小步、有信心</h3>
+      <p>依 checklist 找到問題後，<b>一次修一件事，修完跑測試</b>，確認沒有引入新問題再 commit。不要大規模重構——30 天結尾做大改動風險高，<b>小步 commit + CI 全綠</b>才是正確節奏。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 每修一件事就跑一次</span>
+go test ./...
+go vet ./...
+golangci-lint run ./...
+
+<span class="c"># 確認無資料競態（最後必跑）</span>
+go test -race ./...
+
+<span class="c"># 整理完 commit</span>
+git add -p                       <span class="c"># 逐 hunk 確認，不要 git add .</span>
+git commit -m <span class="s">"refactor: wrap errors with %w in order service"</span>
+
+<span class="c"># push 到 GitHub</span>
+git push origin main</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ git add -p</div>
+        <p>用 <code>git add -p</code>（patch mode）逐段確認要 stage 的變更，是自我 review 的最後一道關卡——你會發現自己遺漏的 debug log、臨時 comment 或未清理的 TODO。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>Retro：把這 30 天整理成收穫</h3>
+      <p>寫 retro 不是儀式，是<b>鞏固記憶、定位自己</b>的工具。建議從三個角度寫：</p>
+      <ul>
+        <li><b>學到什麼</b>：列出 3–5 個在 Go 裡與 Python 最不同、最讓你印象深刻的概念（例如：error 是值而非例外、interface 隱式實作、goroutine + channel 的並發模型）。</li>
+        <li><b>卡在哪</b>：哪些地方卡超過半小時？（例如：pointer receiver vs value receiver、<code>context</code> 傳遞、<code>sql.Rows.Close()</code> 的時機）——這些才是真正的學習點，不要略過。</li>
+        <li><b>Python → Go 心智轉換</b>：最大的收穫通常是思維層面的——<b>error 是值</b>（不是例外打斷控制流）、<b>並發是設計的一部分</b>（不是加 async 就搞定）、<b>組合優於繼承</b>（interface + embedding 取代類別繼承）。</li>
+      </ul>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>下一步：知道路在哪</h3>
+      <p>Go 生態的進階路線很清楚，不要貪多——選一個方向深入，比廣泛瀏覽更有效。</p>
+      <ul>
+        <li><b>gRPC</b>（<code>google.golang.org/grpc</code>）：服務間通訊的主流選擇，搭配 protobuf 做強型別 API；先跑通 unary RPC，再看 streaming。</li>
+        <li><b>微服務模式</b>：把 capstone 拆成兩個服務（訂單服務 / 庫存服務），用 gRPC 或 message queue 連起來；體驗分散式系統的真實複雜度。</li>
+        <li><b>進階並發</b>：worker pool（固定 goroutine 數處理 job queue）、pipeline（多階段資料流）、<code>errgroup</code> 並行 fanout——這些是 Go 並發的常見 pattern。</li>
+        <li><b>可觀測性</b>：OpenTelemetry Go SDK（OTel）加 tracing + metrics；搭配 Prometheus + Grafana 或 Tempo，讓系統狀態看得見。</li>
+        <li><b>效能分析</b>：<code>go tool pprof</code> 分析 CPU / heap profile；<code>go test -bench</code> 寫 benchmark；先量再優，別過早最佳化。</li>
+      </ul>
+      <div class="keynote reveal">
+        <h3>// 最後的心法</h3>
+        <p><b>能跑、測試會過、結構乾淨、無資料競態</b>——這四件事做到了，你的 capstone 就已經比大多數「做過 Go 教學」的作品更有說服力。下一步再談 gRPC 或微服務；不要因為還沒學到最新技術就覺得專案不夠好。<b>夯實基礎的工程師，比追新技術的工程師走得更遠。</b></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>對照 Concept 01 的 checklist 逐項自評，用筆記記下評分（✓ / △ / ✗）；選出<b>至少 3 個 △ 或 ✗ 的項目</b>，修完後重新跑 <code>go test ./...</code> + <code>golangci-lint run ./...</code> 確認全過。</li>
+        <li>跑 <code>go test -race ./...</code>，若有資料競態訊息，找出共用變數並用 <code>sync.Mutex</code>、<code>sync/atomic</code> 或 channel 修正，直到輸出中無 <code>DATA RACE</code>。</li>
+        <li>在 README 或獨立 <code>RETRO.md</code> 裡寫 200 字以上的回顧：學到什麼、卡在哪、Python → Go 最大的心智轉換是什麼。</li>
+        <li>列出<b>未來 3 個想深入的進階主題</b>（從 Concept 04 選），並為其中一個定一個可在兩週內完成的小目標（例如：「用 gRPC 實作 GetProduct RPC 並跑通 grpcurl 測試」）。</li>
+        <li>把整個 capstone push 到 GitHub：確認 README 有 badge（CI 狀態）、.gitignore 排除 <code>.env</code> 與 <code>*.db</code>、無任何 secret 入庫，然後把 repo URL 加入你的履歷或 LinkedIn。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>push 前用 <code>git log --oneline</code> 看一眼 commit 歷史——若有「fix typo」「wip」「asdf」這類 commit，考慮用 <code>git rebase -i</code> 整理成有意義的歷史，讓面試官看到你的工程節奏。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d30c1"><span class="c-text">對照 checklist 自評完成，至少修正 3 個問題，<code>go test ./...</code> 全過</span></li>
+      <li class="check"><input type="checkbox" data-check="d30c2"><span class="c-text"><code>go test -race ./...</code> 輸出無 DATA RACE</span></li>
+      <li class="check"><input type="checkbox" data-check="d30c3"><span class="c-text">寫了 200 字以上的回顧，記下學到什麼、卡在哪、最大的心智轉換</span></li>
+      <li class="check"><input type="checkbox" data-check="d30c4"><span class="c-text">列出 3 個進階主題並定了一個兩週內可完成的小目標</span></li>
+      <li class="check"><input type="checkbox" data-check="d30c5"><span class="c-text">capstone push 到 GitHub，無 secret 入庫，README 完整，已加入履歷或 LinkedIn</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/doc/effective_go" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Effective Go</div>
+        <div class="r-desc">Go 慣用法的權威文件，每隔幾個月回來重讀一次，每次都有新收穫</div>
+      </a>
+      <a href="https://go.dev/wiki/CodeReviewComments" target="_blank" rel="noopener">
+        <div class="r-kind">Wiki</div>
+        <div class="r-title">Go Code Review Comments</div>
+        <div class="r-desc">Go 團隊整理的 code review 常見建議，是今天 checklist 的原始出處</div>
+      </a>
+      <a href="https://go-proverbs.github.io/" target="_blank" rel="noopener">
+        <div class="r-kind">Ref</div>
+        <div class="r-title">Go Proverbs</div>
+        <div class="r-desc">Rob Pike 整理的 Go 設計哲學格言，每一條都值得細想</div>
+      </a>
+      <a href="https://pkg.go.dev/google.golang.org/grpc" target="_blank" rel="noopener">
+        <div class="r-kind">Pkg</div>
+        <div class="r-title">gRPC-Go（選讀）</div>
+        <div class="r-desc">Go 的 gRPC 實作，下一個 30 天計畫的起點</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-29.html"><span class="dir">← 上一天</span><span class="pg-title">Day 29 · 文件與打磨</span></a>
+      <a class="next" href="../index.html"><span class="dir">🎉 30 天完成！</span><span class="pg-title">回到總覽看成果</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 30 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

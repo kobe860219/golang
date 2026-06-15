@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 22 · 驗證與一致的回應 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-22">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 22</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-21.html">← Day 21</a>
+      <a href="day-23.html">Day 23 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 22 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">驗證與一致的回應</h1>
+    <p class="lede reveal">把驗證與錯誤回應統一——<b>成功與錯誤都長一樣</b>，呼叫方才好接。用 <b>go-playground/validator</b> 做結構化驗證，domain error 對應到正確 HTTP status，error envelope 讓 API 行為可預測。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">validator</span>
+      <span class="chip">error response</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>go-playground/validator</code> 的 struct tag（<code>validate:"required,gte=1"</code>）做結構化驗證，並把驗證錯誤轉成欄位訊息。</li>
+      <li>定義 <code>ErrNotFound</code>、<code>ErrConflict</code> 等 domain error，在 handler 用 <code>errors.Is</code> 映射到正確 HTTP status。</li>
+      <li>實作統一的 <code>writeJSON</code> / <code>writeError</code> helper，確保所有回應都使用相同的 JSON 格式。</li>
+      <li>說出集中錯誤處理的兩種模式（handler 直接映射 vs middleware 統一處理）及各自的適用場景。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的驗證與錯誤處理大多靠框架自動化；Go 選擇顯式且可組合的方式。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / Pydantic</span><code>class CreateProduct(BaseModel): price: float = Field(ge=0)</code><small>型別標注 + Field 驗證，框架自動執行</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go / validator</span><code>Price float64 `validate:"required,gte=0"`</code><small>struct tag 宣告規則，<code>validate.Struct(dto)</code> 手動觸發</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / FastAPI</span><code>raise HTTPException(status_code=404, detail="not found")</code><small>框架攔截 exception 並轉 HTTP 回應</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>var ErrNotFound = errors.New("not found")</code><small>自訂 domain error，handler 用 <code>errors.Is</code> 映射狀態碼</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / FastAPI</span><code>@app.exception_handler(ValidationError)</code><small>全域 exception handler，統一錯誤格式</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>func writeError(w, status, code, msg)</code><small>共用 helper + middleware，集中轉換邏輯</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>go-playground/validator：struct tag 驗證</h3>
+      <p>在 DTO struct 欄位加上 <code>validate</code> tag，用 <code>validate.Struct(dto)</code> 觸發驗證。驗證失敗回傳 <code>validator.ValidationErrors</code>，可迭代每個欄位的錯誤訊息，轉成呼叫方看得懂的格式。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>go get github.com/go-playground/validator/v10</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">internal/api/dto.go</span></div>
+<pre><span class="k">package</span> api
+
+<span class="c">// Request DTO：用 validate tag 宣告驗證規則</span>
+<span class="k">type</span> <span class="t">CreateProductRequest</span> <span class="k">struct</span> {
+    Name     <span class="t">string</span>  <span class="s">`json:"name"     validate:"required,min=1,max=200"`</span>
+    Category <span class="t">string</span>  <span class="s">`json:"category" validate:"required"`</span>
+    Price    <span class="t">float64</span> <span class="s">`json:"price"    validate:"required,gte=0"`</span>
+}
+
+<span class="k">type</span> <span class="t">CreateOrderItemRequest</span> <span class="k">struct</span> {
+    ProductID <span class="t">int64</span> <span class="s">`json:"product_id" validate:"required,gt=0"`</span>
+    Quantity  <span class="t">int</span>   <span class="s">`json:"quantity"   validate:"required,gt=0"`</span>
+}
+
+<span class="k">type</span> <span class="t">CreateOrderRequest</span> <span class="k">struct</span> {
+    Items []<span class="t">CreateOrderItemRequest</span> <span class="s">`json:"items" validate:"required,min=1,dive"`</span>
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">internal/api/validate.go</span></div>
+<pre><span class="k">package</span> api
+
+<span class="k">import</span> (
+    <span class="s">"errors"</span>
+    <span class="s">"fmt"</span>
+
+    <span class="s">"github.com/go-playground/validator/v10"</span>
+)
+
+<span class="k">var</span> validate = validator.<span class="m">New</span>(validator.WithRequiredStructFields())
+
+<span class="c">// validateStruct：驗證 DTO，回傳欄位錯誤 map 或 nil</span>
+<span class="k">func</span> <span class="m">validateStruct</span>(dto <span class="k">any</span>) <span class="k">map</span>[<span class="t">string</span>]<span class="t">string</span> {
+    <span class="n">err</span> := validate.<span class="m">Struct</span>(dto)
+    <span class="k">if</span> <span class="n">err</span> == <span class="k">nil</span> {
+        <span class="k">return</span> <span class="k">nil</span>
+    }
+
+    <span class="k">var</span> ve validator.<span class="t">ValidationErrors</span>
+    <span class="k">if</span> !errors.<span class="m">As</span>(<span class="n">err</span>, &amp;ve) {
+        <span class="k">return</span> <span class="k">map</span>[<span class="t">string</span>]<span class="t">string</span>{<span class="s">"_"</span>: <span class="s">"validation failed"</span>}
+    }
+
+    fields := <span class="k">make</span>(<span class="k">map</span>[<span class="t">string</span>]<span class="t">string</span>, <span class="m">len</span>(ve))
+    <span class="k">for</span> _, e := <span class="k">range</span> ve {
+        fields[e.<span class="m">Field</span>()] = fmt.<span class="m">Sprintf</span>(<span class="s">"failed on '%s'"</span>, e.<span class="m">Tag</span>())
+    }
+    <span class="k">return</span> fields
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>domain error → HTTP status 映射</h3>
+      <p>業務錯誤（找不到資料、衝突、未授權）應定義為 <b>sentinel error</b>，並用 <code>fmt.Errorf("…: %w", err)</code> 在呼叫鏈中包裝。handler 用 <code>errors.Is</code> 比對原始 error，映射到對應 HTTP status，而不用在每一層都知道 HTTP 的存在。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">internal/domain/errors.go</span></div>
+<pre><span class="k">package</span> domain
+
+<span class="k">import</span> <span class="s">"errors"</span>
+
+<span class="c">// Sentinel errors：business-level，不含 HTTP 語意</span>
+<span class="k">var</span> (
+    <span class="n">ErrNotFound</span>          = errors.<span class="m">New</span>(<span class="s">"not found"</span>)
+    <span class="n">ErrConflict</span>          = errors.<span class="m">New</span>(<span class="s">"conflict"</span>)
+    <span class="n">ErrInsufficientStock</span> = errors.<span class="m">New</span>(<span class="s">"insufficient stock"</span>)
+    <span class="n">ErrBadRequest</span>        = errors.<span class="m">New</span>(<span class="s">"bad request"</span>)
+)</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">internal/api/errors.go</span></div>
+<pre><span class="k">package</span> api
+
+<span class="k">import</span> (
+    <span class="s">"errors"</span>
+    <span class="s">"net/http"</span>
+
+    <span class="s">"example/order-api/internal/domain"</span>
+)
+
+<span class="c">// domainStatusCode：把 domain error 對應到 HTTP status</span>
+<span class="k">func</span> <span class="m">domainStatusCode</span>(err <span class="t">error</span>) <span class="t">int</span> {
+    <span class="k">switch</span> {
+    <span class="k">case</span> errors.<span class="m">Is</span>(err, domain.ErrNotFound):
+        <span class="k">return</span> http.StatusNotFound
+    <span class="k">case</span> errors.<span class="m">Is</span>(err, domain.ErrConflict),
+         errors.<span class="m">Is</span>(err, domain.ErrInsufficientStock):
+        <span class="k">return</span> http.StatusConflict
+    <span class="k">case</span> errors.<span class="m">Is</span>(err, domain.ErrBadRequest):
+        <span class="k">return</span> http.StatusBadRequest
+    <span class="k">default</span>:
+        <span class="k">return</span> http.StatusInternalServerError
+    }
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ errors.Is 穿透 %w 包裝</div>
+        <p><code>errors.Is(err, domain.ErrNotFound)</code> 能<b>穿透 <code>fmt.Errorf("…: %w", err)</code> 的包裝鏈</b>——無論中間包了幾層，只要最底層是 <code>ErrNotFound</code> 就會匹配。這讓 service 與 store 可以自由加上上下文訊息，handler 依舊能正確判斷錯誤類型。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>一致的 JSON envelope</h3>
+      <p>成功與錯誤回應都遵循固定結構，呼叫方只需解析一種格式。錯誤 envelope 包含 <code>code</code>（機器可讀）、<code>message</code>（人類可讀）、<code>details</code>（驗證錯誤欄位）；成功回應直接放資料，不需要多一層包裝。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">internal/api/response.go</span></div>
+<pre><span class="k">package</span> api
+
+<span class="k">import</span> (
+    <span class="s">"encoding/json"</span>
+    <span class="s">"net/http"</span>
+)
+
+<span class="c">// ErrorEnvelope：統一錯誤格式</span>
+<span class="k">type</span> <span class="t">ErrorEnvelope</span> <span class="k">struct</span> {
+    Code    <span class="t">string</span>            <span class="s">`json:"code"`</span>
+    Message <span class="t">string</span>            <span class="s">`json:"message"`</span>
+    Details <span class="k">map</span>[<span class="t">string</span>]<span class="t">string</span> <span class="s">`json:"details,omitempty"`</span>
+}
+
+<span class="c">// writeJSON：寫成功回應</span>
+<span class="k">func</span> <span class="m">writeJSON</span>(w <span class="t">http.ResponseWriter</span>, status <span class="t">int</span>, data <span class="k">any</span>) {
+    w.<span class="m">Header</span>().<span class="m">Set</span>(<span class="s">"Content-Type"</span>, <span class="s">"application/json"</span>)
+    w.<span class="m">WriteHeader</span>(status)
+    json.<span class="m">NewEncoder</span>(w).<span class="m">Encode</span>(data)
+}
+
+<span class="c">// writeError：寫錯誤回應</span>
+<span class="k">func</span> <span class="m">writeError</span>(w <span class="t">http.ResponseWriter</span>, status <span class="t">int</span>, code, msg <span class="t">string</span>) {
+    <span class="m">writeJSON</span>(w, status, <span class="t">ErrorEnvelope</span>{Code: code, Message: msg})
+}
+
+<span class="c">// writeValidationError：驗證失敗時帶 details</span>
+<span class="k">func</span> <span class="m">writeValidationError</span>(w <span class="t">http.ResponseWriter</span>, details <span class="k">map</span>[<span class="t">string</span>]<span class="t">string</span>) {
+    <span class="m">writeJSON</span>(w, http.StatusBadRequest, <span class="t">ErrorEnvelope</span>{
+        Code:    <span class="s">"validation_error"</span>,
+        Message: <span class="s">"request validation failed"</span>,
+        Details: details,
+    })
+}</pre>
+      </div>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang sh">json</span><span class="file">成功回應（201）</span></div>
+<pre>{
+  <span class="s">"id"</span>: 42,
+  <span class="s">"status"</span>: <span class="s">"pending"</span>,
+  <span class="s">"created_at"</span>: <span class="s">"2026-06-14T10:00:00Z"</span>
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang sh">json</span><span class="file">驗證錯誤（400）</span></div>
+<pre>{
+  <span class="s">"code"</span>: <span class="s">"validation_error"</span>,
+  <span class="s">"message"</span>: <span class="s">"request validation failed"</span>,
+  <span class="s">"details"</span>: {
+    <span class="s">"Price"</span>: <span class="s">"failed on 'gte'"</span>,
+    <span class="s">"Name"</span>:  <span class="s">"failed on 'required'"</span>
+  }
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>集中錯誤處理：handler 映射 vs middleware</h3>
+      <p>兩種常見做法各有適用場景。<b>handler 直接映射</b>：handler 本身呼叫 <code>domainStatusCode</code> 並寫回應，適合錯誤種類少、每個 handler 需要客製化回應的情境。<b>middleware 統一處理</b>：handler 只回傳 error，由 middleware 統一轉 HTTP 回應，適合有很多 handler 且錯誤處理邏輯一致的情境。兩者可以混用。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">handler 直接映射</span></div>
+<pre><span class="k">func</span> (h *<span class="t">OrderHandler</span>) <span class="m">Create</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+    <span class="k">var</span> req <span class="t">CreateOrderRequest</span>
+    <span class="k">if</span> <span class="n">err</span> := <span class="m">decodeJSON</span>(r, &amp;req); <span class="n">err</span> != <span class="k">nil</span> {
+        <span class="m">writeError</span>(w, http.StatusBadRequest,
+            <span class="s">"invalid_json"</span>, <span class="s">"invalid request body"</span>)
+        <span class="k">return</span>
+    }
+    <span class="k">if</span> fields := <span class="m">validateStruct</span>(req); fields != <span class="k">nil</span> {
+        <span class="m">writeValidationError</span>(w, fields)
+        <span class="k">return</span>
+    }
+    order, <span class="n">err</span> := h.svc.<span class="m">Create</span>(r.<span class="m">Context</span>(), <span class="m">toOrderDomain</span>(req))
+    <span class="k">if</span> <span class="n">err</span> != <span class="k">nil</span> {
+        status := <span class="m">domainStatusCode</span>(<span class="n">err</span>)
+        <span class="m">writeError</span>(w, status, <span class="s">"error"</span>, <span class="n">err</span>.<span class="m">Error</span>())
+        <span class="k">return</span>
+    }
+    w.<span class="m">Header</span>().<span class="m">Set</span>(<span class="s">"Location"</span>,
+        fmt.<span class="m">Sprintf</span>(<span class="s">"/orders/%d"</span>, order.ID))
+    <span class="m">writeJSON</span>(w, http.StatusCreated, <span class="m">toOrderResponse</span>(order))
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">handler 回 error（搭配 middleware）</span></div>
+<pre><span class="c">// handlerFunc：可回傳 error 的 handler 型別</span>
+<span class="k">type</span> <span class="t">handlerFunc</span> <span class="k">func</span>(<span class="t">http.ResponseWriter</span>, *<span class="t">http.Request</span>) <span class="t">error</span>
+
+<span class="c">// adapt：把 handlerFunc 轉成標準 http.Handler</span>
+<span class="k">func</span> <span class="m">adapt</span>(h <span class="t">handlerFunc</span>) <span class="t">http.Handler</span> {
+    <span class="k">return</span> http.<span class="m">HandlerFunc</span>(<span class="k">func</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+        <span class="k">if</span> <span class="n">err</span> := h(w, r); <span class="n">err</span> != <span class="k">nil</span> {
+            status := <span class="m">domainStatusCode</span>(<span class="n">err</span>)
+            <span class="m">writeError</span>(w, status, <span class="s">"error"</span>, <span class="n">err</span>.<span class="m">Error</span>())
+        }
+    })
+}
+
+<span class="c">// handler 只管業務，錯誤直接 return</span>
+<span class="k">func</span> (h *<span class="t">OrderHandler</span>) <span class="m">Create</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) <span class="t">error</span> {
+    <span class="k">var</span> req <span class="t">CreateOrderRequest</span>
+    <span class="k">if</span> <span class="n">err</span> := <span class="m">decodeJSON</span>(r, &amp;req); <span class="n">err</span> != <span class="k">nil</span> {
+        <span class="k">return</span> domain.ErrBadRequest
+    }
+    order, <span class="n">err</span> := h.svc.<span class="m">Create</span>(r.<span class="m">Context</span>(), <span class="m">toOrderDomain</span>(req))
+    <span class="k">if</span> <span class="n">err</span> != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="n">err</span>
+    }
+    <span class="m">writeJSON</span>(w, http.StatusCreated, <span class="m">toOrderResponse</span>(order))
+    <span class="k">return</span> <span class="k">nil</span>
+}</pre>
+        </div>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 一致性是 API 的誠信</h3>
+        <p>呼叫方最怕的不是錯誤，而是<b>不可預測的錯誤</b>——這個端點回 <code>{"error":"…"}</code>，那個端點回 <code>{"message":"…"}</code>，讓前端或外部服務的錯誤處理變成猜謎。定義一次 <code>ErrorEnvelope</code>、集中用 <code>writeError</code> 寫出去，是最低成本讓 API 顯得「業界水準」的方式。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>安裝 <code>go-playground/validator/v10</code>，為 <code>CreateProductRequest</code> 與 <code>CreateOrderRequest</code> 加上 <code>validate</code> tag，並寫 <code>validateStruct</code> helper 把錯誤轉成欄位 map。</li>
+        <li>在 <code>internal/domain/errors.go</code> 定義 <code>ErrNotFound</code>、<code>ErrConflict</code>、<code>ErrInsufficientStock</code>，並在 store 回傳「找不到」時 <code>return fmt.Errorf("product %d: %w", id, domain.ErrNotFound)</code>。</li>
+        <li>實作 <code>writeJSON</code>、<code>writeError</code>、<code>writeValidationError</code> 三個 helper；在所有 handler 中換用這組 helper，移除原本散落的 <code>http.Error</code> 呼叫。</li>
+        <li>在 handler 的 Create 流程中加入：(a) JSON 解析失敗回 400；(b) <code>validateStruct</code> 驗證失敗回 400 + details；(c) domain error 用 <code>errors.Is</code> 映射狀態碼。</li>
+        <li>用 <code>curl</code> 驗證：送出欄位缺漏的 JSON 確認 400 + details；送出已知不存在的商品 ID 確認 404；確認所有錯誤格式都是同一個 envelope 結構。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>validator 的 <code>dive</code> tag 讓驗證穿透 slice——<code>validate:"required,min=1,dive"</code> 代表「slice 本身必填且至少一個元素，且對每個元素也執行驗證」。不加 <code>dive</code> 的話，slice 內部的 struct tag 不會被觸發。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d22c1"><span class="c-text">用 validator tag 驗證 DTO，驗證失敗時回傳包含欄位訊息的 400</span></li>
+      <li class="check"><input type="checkbox" data-check="d22c2"><span class="c-text">定義 <code>ErrNotFound</code> / <code>ErrConflict</code> 等 sentinel error，在 store 層以 <code>%w</code> 包裝</span></li>
+      <li class="check"><input type="checkbox" data-check="d22c3"><span class="c-text">handler 用 <code>errors.Is</code> 映射 domain error 到正確 HTTP status</span></li>
+      <li class="check"><input type="checkbox" data-check="d22c4"><span class="c-text"><code>writeJSON</code> / <code>writeError</code> / <code>writeValidationError</code> 實作完成，全部 handler 統一用這組 helper</span></li>
+      <li class="check"><input type="checkbox" data-check="d22c5"><span class="c-text">用 <code>curl</code> 驗證所有錯誤回應都使用同一個 <code>ErrorEnvelope</code> 結構</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://pkg.go.dev/github.com/go-playground/validator/v10" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">go-playground/validator</div>
+        <div class="r-desc">完整 tag 清單（required、min、max、gte、email、dive 等），以及自訂驗證函式的寫法</div>
+      </a>
+      <a href="https://pkg.go.dev/errors" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">errors 套件</div>
+        <div class="r-desc"><code>errors.Is</code>、<code>errors.As</code>、<code>errors.New</code>、<code>fmt.Errorf %w</code> 的完整說明與行為差異</div>
+      </a>
+      <a href="https://www.rfc-editor.org/rfc/rfc7807" target="_blank" rel="noopener">
+        <div class="r-kind">RFC</div>
+        <div class="r-title">RFC 7807 · Problem Details for HTTP APIs</div>
+        <div class="r-desc">業界標準錯誤格式（type/title/status/detail），供進階參考或對外 API 採用</div>
+      </a>
+      <a href="https://go.dev/blog/error-handling-and-go" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Error handling and Go</div>
+        <div class="r-desc">官方部落格，解釋 Go error 設計哲學與 sentinel / 自訂 error 的使用時機</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-21.html"><span class="dir">← 上一天</span><span class="pg-title">Day 21 · 專案核心 endpoints</span></a>
+      <a class="next" href="day-23.html"><span class="dir">下一天 →</span><span class="pg-title">Day 23 · 認證與授權</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 22 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

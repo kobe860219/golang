@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 02 · 型別、變數與基本語法 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-02">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 02</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-01.html">← Day 01</a>
+      <a href="day-03.html">Day 03 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 02 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Go 直覺</span>
+    </div>
+    <h1 class="day-title reveal">型別、變數與基本語法</h1>
+    <p class="lede reveal">Go 是<b>靜態強型別</b>，但靠<b>零值</b>與<b>型別推斷</b>（<code>:=</code>）讓你寫得不囉嗦；而且沒有未使用變數——編譯器幫你守住每一行宣告的意義。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">zero value</span>
+      <span class="chip">:=</span>
+      <span class="chip">iota</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>分清 <code>var name type</code>、<code>var x = 1</code>、<code>x := 1</code> 三種宣告方式，知道 <code>:=</code> 只能在函式內使用。</li>
+      <li>說出 Go 基本型別（<code>int</code>、<code>int64</code>、<code>float64</code>、<code>bool</code>、<code>string</code>、<code>byte</code>、<code>rune</code>）與其對應零值，不需初始化也安全。</li>
+      <li>正確使用<b>顯式型別轉換</b>（<code>float64(i)</code>），理解 Go 完全沒有隱式轉換。</li>
+      <li>用 <code>const</code> 與 <code>iota</code> 定義列舉常數，讀懂 iota 自動遞增的邏輯。</li>
+      <li>用 <code>fmt.Printf</code> 動詞（<code>%v %+v %d %s %T</code>）與 <code>fmt.Sprintf</code> 格式化輸出，對應 Python f-string。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Go 的型別系統比 Python 嚴格，但換來的是編譯期抓錯、零值安全與更快的執行速度。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>x = 1; x = "a"</code><small>動態型別，變數可隨時換型別</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>x := 1  <span class="c">// 型別固定為 int</span></code><small>一旦推斷，型別不可改變</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>x = 42  <span class="c"># 直接賦值</span></code><small>無需宣告關鍵字</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>x := 42</code><small>函式內短宣告；全域需用 var</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>f"{name} is {age}"</code><small>f-string 格式化</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>fmt.Sprintf(<span class="s">"%s is %d"</span>, name, age)</code><small>動詞驅動的格式化函式</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>int(s)  <span class="c"># 字串轉數字</span></code><small>int() 可轉多種型別</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>n, err := strconv.Atoi(s)</code><small>明確回傳 error，轉換失敗不 panic</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>變數宣告三種寫法</h3>
+      <p>Go 提供三種宣告語法，各有適用場景。<b>函式外</b>只能用 <code>var</code>；<b>函式內</b>優先用 <code>:=</code>，最簡潔。零值讓你不用初始化也能安全使用變數。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">variables.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> <span class="s">"fmt"</span>
+
+<span class="c">// 套件層級：只能用 var</span>
+<span class="k">var</span> appName <span class="t">string</span> <span class="c">// 零值：""</span>
+<span class="k">var</span> maxConn <span class="t">int</span>    <span class="c">// 零值：0</span>
+
+<span class="k">func</span> <span class="m">main</span>() {
+    <span class="c">// 三種宣告方式</span>
+    <span class="k">var</span> a <span class="t">int</span>        <span class="c">// 明確型別，零值 0</span>
+    <span class="k">var</span> b = <span class="n">42</span>       <span class="c">// 型別推斷，等同 var b int = 42</span>
+    c := <span class="s">"hello"</span>    <span class="c">// 短宣告，只限函式內</span>
+
+    <span class="c">// 多變數一次宣告</span>
+    x, y := <span class="n">10</span>, <span class="n">20</span>
+
+    fmt.<span class="m">Println</span>(a, b, c, x, y)
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 零值（zero value）不是「未定義」</div>
+        <p>Go 保證所有變數都有合法初始值：<code>int</code> → <code>0</code>、<code>float64</code> → <code>0.0</code>、<code>bool</code> → <code>false</code>、<code>string</code> → <code>""</code>、pointer/slice/map/channel → <code>nil</code>。這讓 Go 沒有「未初始化記憶體讀取」的問題，比 C 安全許多。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>基本型別與顯式轉換</h3>
+      <p>Go 的數值型別有明確位元寬度（<code>int32</code>、<code>int64</code>）。<b>不同型別之間絕對不能隱式轉換</b>，即使都是整數也不行——這讓編譯器能在更早的階段抓出溢位或精度錯誤。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">types.go</span></div>
+<pre><span class="k">var</span> i <span class="t">int</span>     = <span class="n">42</span>
+<span class="k">var</span> f <span class="t">float64</span> = <span class="n">3.14</span>
+<span class="k">var</span> b <span class="t">bool</span>    = <span class="k">true</span>
+<span class="k">var</span> s <span class="t">string</span>  = <span class="s">"Go"</span>
+
+<span class="c">// 需要顯式轉換，否則編譯失敗</span>
+ratio := f / <span class="t">float64</span>(i)   <span class="c">// int → float64</span>
+count := <span class="t">int</span>(f)            <span class="c">// float64 → int（截斷，不四捨五入）</span>
+
+<span class="c">// byte 是 uint8 的別名；rune 是 int32 的別名</span>
+<span class="k">var</span> ch <span class="t">byte</span> = <span class="s">'A'</span>
+<span class="k">var</span> r  <span class="t">rune</span> = <span class="s">'中'</span>
+
+fmt.<span class="m">Printf</span>(<span class="s">"%T %v\n"</span>, ratio, ratio)
+fmt.<span class="m">Printf</span>(<span class="s">"%T %v\n"</span>, count, count)
+fmt.<span class="m">Printf</span>(<span class="s">"byte=%c rune=%c\n"</span>, ch, r)
+_ = b <span class="c">// 消除「declared and not used」警告（實際程式不需要）</span>
+_ = s</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>常數與 iota</h3>
+      <p><code>const</code> 在編譯期確定值，不佔記憶體位址（無法取址）。<code>iota</code> 是 Go 的枚舉慣用法——在同一個 <code>const</code> 塊內從 <code>0</code> 開始自動遞增，搭配位元位移可做旗標集合。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">const.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> <span class="s">"fmt"</span>
+
+<span class="c">// 基本常數</span>
+<span class="k">const</span> Pi = <span class="n">3.14159</span>
+<span class="k">const</span> MaxSize = <span class="n">1024</span>
+
+<span class="c">// iota 列舉：Weekday</span>
+<span class="k">type</span> <span class="t">Weekday</span> <span class="t">int</span>
+
+<span class="k">const</span> (
+    Sunday <span class="t">Weekday</span> = <span class="k">iota</span> <span class="c">// 0</span>
+    Monday                 <span class="c">// 1</span>
+    Tuesday                <span class="c">// 2</span>
+    Wednesday              <span class="c">// 3</span>
+    Thursday               <span class="c">// 4</span>
+    Friday                 <span class="c">// 5</span>
+    Saturday               <span class="c">// 6</span>
+)
+
+<span class="c">// iota 搭配位元位移做旗標</span>
+<span class="k">type</span> <span class="t">Permission</span> <span class="t">uint</span>
+
+<span class="k">const</span> (
+    Read    <span class="t">Permission</span> = <span class="n">1</span> &lt;&lt; <span class="k">iota</span> <span class="c">// 1</span>
+    Write                            <span class="c">// 2</span>
+    Execute                          <span class="c">// 4</span>
+)
+
+<span class="k">func</span> <span class="m">main</span>() {
+    fmt.<span class="m">Println</span>(Sunday, Monday, Saturday) <span class="c">// 0 1 6</span>
+    fmt.<span class="m">Printf</span>(<span class="s">"RWX = %b %b %b\n"</span>, Read, Write, Execute) <span class="c">// 1 10 100</span>
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>string、rune 與 byte</h3>
+      <p>Go 的 <code>string</code> 是<b>唯讀的 UTF-8 位元組序列</b>，不是字元陣列。用 <code>len(s)</code> 拿到的是<b>位元組數</b>，不是字元數（中文字通常佔 3 bytes）。需要逐字元操作時，用 <code>range</code> 迭代會自動解碼成 <code>rune</code>（Unicode code point）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">string.go</span></div>
+<pre>s := <span class="s">"Hello, 世界"</span>
+
+fmt.<span class="m">Println</span>(<span class="m">len</span>(s))         <span class="c">// 13（位元組數，不是字元數）</span>
+
+<span class="c">// range 自動解碼 UTF-8 → rune</span>
+<span class="k">for</span> i, r := <span class="k">range</span> s {
+    fmt.<span class="m">Printf</span>(<span class="s">"%d: %c (%T)\n"</span>, i, r, r)
+}
+
+<span class="c">// 需要修改：轉成 []byte 或 []rune</span>
+bs := []<span class="t">byte</span>(s)   <span class="c">// 位元組切片，修改 ASCII 字元用</span>
+rs := []<span class="t">rune</span>(s)   <span class="c">// rune 切片，len(rs) 才是「字元數」</span>
+fmt.<span class="m">Println</span>(<span class="m">len</span>(rs)) <span class="c">// 9</span>
+_ = bs</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ string 不可直接索引取字元</div>
+        <p><code>s[i]</code> 拿到的是第 i 個<b>位元組</b>（<code>byte</code>），不是第 i 個字元。若字串含多位元組字元（如中文），<code>s[1]</code> 可能是某個字的中間位元組。要取字元請先轉 <code>[]rune</code>。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">05</span>fmt 格式化動詞</h3>
+      <p><code>fmt</code> 是 Go 最常用的輸出套件。動詞（verb）決定如何呈現值：<code>%v</code> 是萬用格式、<code>%T</code> 印型別名稱、<code>%+v</code> 印 struct 時連欄位名一起印。Python 轉過來最常用 <code>fmt.Sprintf</code> 替換 f-string。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">format.py</span></div>
+<pre>name = <span class="s">"Alice"</span>
+age  = <span class="n">30</span>
+score = <span class="n">98.5</span>
+
+<span class="k">print</span>(<span class="s">f"{name} is {age}"</span>)
+<span class="k">print</span>(<span class="s">f"score={score:.2f}"</span>)
+<span class="k">print</span>(<span class="s">f"type={type(age)}"</span>)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">format.go</span></div>
+<pre>name  := <span class="s">"Alice"</span>
+age   := <span class="n">30</span>
+score := <span class="n">98.5</span>
+
+fmt.<span class="m">Printf</span>(<span class="s">"%s is %d\n"</span>, name, age)
+fmt.<span class="m">Printf</span>(<span class="s">"score=%.2f\n"</span>, score)
+fmt.<span class="m">Printf</span>(<span class="s">"type=%T\n"</span>, age)
+
+<span class="c">// 組合成字串（不直接輸出）</span>
+msg := fmt.<span class="m">Sprintf</span>(<span class="s">"Hi %s"</span>, name)</pre>
+        </div>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">verbs.go</span></div>
+<pre><span class="c">// 常用動詞速查</span>
+fmt.<span class="m">Printf</span>(<span class="s">"%v\n"</span>,  <span class="n">42</span>)          <span class="c">// 42        預設格式（萬用）</span>
+fmt.<span class="m">Printf</span>(<span class="s">"%d\n"</span>,  <span class="n">42</span>)          <span class="c">// 42        十進位整數</span>
+fmt.<span class="m">Printf</span>(<span class="s">"%b\n"</span>,  <span class="n">42</span>)          <span class="c">// 101010    二進位</span>
+fmt.<span class="m">Printf</span>(<span class="s">"%x\n"</span>,  <span class="n">42</span>)          <span class="c">// 2a        十六進位</span>
+fmt.<span class="m">Printf</span>(<span class="s">"%s\n"</span>,  <span class="s">"go"</span>)        <span class="c">// go        字串</span>
+fmt.<span class="m">Printf</span>(<span class="s">"%q\n"</span>,  <span class="s">"go"</span>)        <span class="c">// "go"      帶引號字串</span>
+fmt.<span class="m">Printf</span>(<span class="s">"%T\n"</span>,  <span class="n">3.14</span>)        <span class="c">// float64   型別名稱</span>
+fmt.<span class="m">Printf</span>(<span class="s">"%t\n"</span>,  <span class="k">true</span>)        <span class="c">// true      布林</span></pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Python 的彈性讓你快速起步，Go 的<b>型別固定 + 零值保證 + 無隱式轉換</b>讓你的程式在大型系統裡不會莫名其妙地因型別不符而出錯——代價只是多寫幾個 <code>float64(...)</code>，很值得。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>宣告 <code>int</code>、<code>float64</code>、<code>bool</code>、<code>string</code> 各一個，<b>不給初始值</b>，用 <code>fmt.Printf("%T = %v\n", x, x)</code> 印出每個的零值，驗證零值確實安全可用。</li>
+        <li>用 <code>strconv.Atoi("123")</code> 轉數字並在呼叫端用 <code>if err != nil</code> 處理失敗分支；再試 <code>strconv.Atoi("abc")</code> 看錯誤訊息長什麼樣。</li>
+        <li>用 <code>iota</code> 定義一個 <code>Weekday</code> 型別與七個星期常數，寫一個函式接收 <code>Weekday</code> 回傳星期名稱字串。</li>
+        <li>用 <code>range</code> 迭代含中文的字串（例如 <code>"Hello, 世界"</code>），印出每個 rune 的索引、字元與型別，觀察索引不是連續 +1 而是按位元組跳。</li>
+        <li>故意把 <code>int</code> 直接除以 <code>float64</code>（不轉換），看編譯器的錯誤訊息；再加上 <code>float64(...)</code> 讓它正確編譯。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>使用 <code>strconv</code> 前記得 <code>import "strconv"</code>。Go 編譯器看到未使用的 import 會報錯——這反過來提醒你確認自己真的用到了每個套件。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d2c1"><span class="c-text">能說出 <code>var</code> 與 <code>:=</code> 的差異，知道 <code>:=</code> 只限函式內</span></li>
+      <li class="check"><input type="checkbox" data-check="d2c2"><span class="c-text">說得出 <code>int</code>、<code>string</code>、<code>bool</code> 的零值，並能解釋零值的設計用意</span></li>
+      <li class="check"><input type="checkbox" data-check="d2c3"><span class="c-text">能用顯式型別轉換（如 <code>float64(i)</code>）而不依賴隱式轉換</span></li>
+      <li class="check"><input type="checkbox" data-check="d2c4"><span class="c-text">寫出一個用 <code>iota</code> 的列舉常數塊，並說明 iota 的遞增規則</span></li>
+      <li class="check"><input type="checkbox" data-check="d2c5"><span class="c-text">能用 <code>range</code> 安全迭代含多位元組字元的字串，理解 byte 與 rune 的差異</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/tour/basics/1" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">A Tour of Go — Basics</div>
+        <div class="r-desc">官方互動教學，變數、型別、常數章節，瀏覽器即可執行</div>
+      </a>
+      <a href="https://pkg.go.dev/fmt" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">pkg.go.dev/fmt</div>
+        <div class="r-desc">完整動詞列表與格式化選項，%v %T %+v 都在這裡</div>
+      </a>
+      <a href="https://pkg.go.dev/strconv" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">pkg.go.dev/strconv</div>
+        <div class="r-desc">Atoi、Itoa、ParseFloat 等字串 ↔ 數值轉換函式</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">Go 型別速查表</div>
+        <div class="r-desc">記住：int 大小跟平台走（32/64-bit）；跨平台穩定用 int32/int64；JSON 互轉用 float64</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-01.html"><span class="dir">← 上一天</span><span class="pg-title">Day 01 · 環境與第一支程式</span></a>
+      <a class="next" href="day-03.html"><span class="dir">下一天 →</span><span class="pg-title">Day 03 · 流程控制與函式</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 02 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 12 · 標準庫巡禮與 JSON — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-12">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 12</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-11.html">← Day 11</a>
+      <a href="day-13.html">Day 13 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 12 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">標準庫巡禮與 JSON</h1>
+    <p class="lede reveal">Go 標準庫就很夠用——尤其 <b>encoding/json</b> 是後端每天會碰的，先把它吃透。再搭配 <b>strings</b>、<b>time</b>、<b>slices</b>，你已能應付八成日常任務。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">encoding/json</span>
+      <span class="chip">slices</span>
+      <span class="chip">time</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>encoding/json</code> 做 struct 的 Marshal / Unmarshal，並理解 struct tags 的作用。</li>
+      <li>熟悉 <code>strings</code> / <code>strconv</code> 常用函式，對應 Python 的字串方法與型別轉換。</li>
+      <li>用 <code>time</code> 處理時間：格式化、解析、Duration 計算；記住 Go 的參考時間是 <code>2006-01-02 15:04:05</code>。</li>
+      <li>善用 <code>slices</code> / <code>maps</code> 套件（Go 1.21+）取代手寫迴圈。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的核心功能大多分散在內建函式與標準模組；Go 則集中在標準庫套件，import 路徑即文件索引。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>json.dumps / json.loads</code><small>序列化 dict / 物件</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>json.Marshal / json.Unmarshal</code><small>序列化 struct；欄位需大寫才會輸出</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>datetime.datetime.now()</code><small>取得當前時間</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>time.Now()</code><small>回傳 time.Time；加減用 Duration</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>"hello".upper() / split() / strip()</code><small>字串方法直接呼叫</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>strings.ToUpper / Split / TrimSpace</code><small>字串不可變，函式在 strings 套件</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>int("42") / str(42)</code><small>內建型別轉換</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>strconv.Atoi / strconv.Itoa</code><small>明確回傳 error，不會默默 panic</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>encoding/json：Marshal / Unmarshal 與 struct tags</h3>
+      <p>只有<b>大寫開頭</b>的欄位才會被序列化。<code>json:"name"</code> tag 指定 JSON key；<code>omitempty</code> 讓零值欄位不輸出；<code>json:"-"</code> 完全排除。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">serial.py</span></div>
+<pre><span class="k">import</span> json
+
+data = {
+    <span class="s">"name"</span>: <span class="s">"Alice"</span>,
+    <span class="s">"age"</span>: <span class="n">30</span>,
+}
+<span class="c"># 序列化</span>
+s = json.<span class="m">dumps</span>(data)
+
+<span class="c"># 反序列化</span>
+obj = json.<span class="m">loads</span>(s)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">serial.go</span></div>
+<pre><span class="k">import</span> <span class="s">"encoding/json"</span>
+
+<span class="k">type</span> <span class="t">User</span> <span class="k">struct</span> {
+    Name  <span class="t">string</span> `json:<span class="s">"name"</span>`
+    Age   <span class="t">int</span>    `json:<span class="s">"age,omitempty"</span>`
+    token <span class="t">string</span> <span class="c">// 小寫：不序列化</span>
+}
+
+b, err := json.<span class="m">Marshal</span>(<span class="t">User</span>{Name: <span class="s">"Alice"</span>, Age: <span class="n">30</span>})
+<span class="k">if</span> err != <span class="k">nil</span> { ... }
+
+<span class="k">var</span> u <span class="t">User</span>
+err = json.<span class="m">Unmarshal</span>(b, &amp;u)</pre>
+        </div>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">json_nested.go</span></div>
+<pre><span class="k">type</span> <span class="t">Address</span> <span class="k">struct</span> {
+    City    <span class="t">string</span> `json:<span class="s">"city"</span>`
+    Country <span class="t">string</span> `json:<span class="s">"country"</span>`
+}
+
+<span class="k">type</span> <span class="t">Profile</span> <span class="k">struct</span> {
+    Name    <span class="t">string</span>   `json:<span class="s">"name"</span>`
+    Tags    []<span class="t">string</span> `json:<span class="s">"tags,omitempty"</span>`
+    Address <span class="t">Address</span>  `json:<span class="s">"address"</span>`
+    Raw     json.<span class="t">RawMessage</span> `json:<span class="s">"extra,omitempty"</span>` <span class="c">// 延遲解析</span>
+}
+
+<span class="c">// json.NewDecoder 適合從 io.Reader（http.Body）讀取</span>
+<span class="c">// json.NewEncoder 適合寫入 io.Writer（http.ResponseWriter）</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 小寫欄位完全隱形</div>
+        <p><code>json.Marshal</code> 透過反射運作，<b>小寫欄位對反射不可見</b>，等同不存在。這是 Go 封裝慣例：小寫 = 套件私有。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>strings / strconv：字串操作與型別轉換</h3>
+      <p>Go 字串是不可變的 UTF-8 byte slice。<code>strings</code> 套件提供所有常見操作；數字轉換走 <code>strconv</code>，明確回傳 <code>error</code>，不會悄悄 panic。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">strings_demo.go</span></div>
+<pre><span class="k">import</span> (
+    <span class="s">"strconv"</span>
+    <span class="s">"strings"</span>
+)
+
+s := <span class="s">"  Hello, Go!  "</span>
+strings.<span class="m">TrimSpace</span>(s)              <span class="c">// "Hello, Go!"</span>
+strings.<span class="m">ToUpper</span>(<span class="s">"hello"</span>)          <span class="c">// "HELLO"</span>
+strings.<span class="m">Split</span>(<span class="s">"a,b,c"</span>, <span class="s">","</span>)       <span class="c">// ["a","b","c"]</span>
+strings.<span class="m">Contains</span>(<span class="s">"gopher"</span>, <span class="s">"go"</span>)  <span class="c">// true</span>
+strings.<span class="m">ReplaceAll</span>(<span class="s">"aaa"</span>, <span class="s">"a"</span>, <span class="s">"b"</span>) <span class="c">// "bbb"</span>
+strings.<span class="m">Join</span>([]<span class="t">string</span>{<span class="s">"x"</span>, <span class="s">"y"</span>}, <span class="s">"-"</span>) <span class="c">// "x-y"</span>
+
+<span class="c">// 數字 ↔ 字串</span>
+n, err := strconv.<span class="m">Atoi</span>(<span class="s">"42"</span>)   <span class="c">// int, error</span>
+<span class="k">if</span> err != <span class="k">nil</span> { ... }
+s2 := strconv.<span class="m">Itoa</span>(<span class="n">42</span>)         <span class="c">// "42"</span>
+f, _ := strconv.<span class="m">ParseFloat</span>(<span class="s">"3.14"</span>, <span class="n">64</span>)</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>time：時間格式化與解析</h3>
+      <p>Go 的格式化用<b>參考時間</b>（2006-01-02 15:04:05 MST），不用 <code>%Y%m%d</code>——這是 Go 最令人印象深刻的設計之一，記住：<code>2006 01 02 15 04 05</code> 就是按順序的 1 2 3 4 5 6。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">time_demo.py</span></div>
+<pre><span class="k">from</span> datetime <span class="k">import</span> datetime
+
+now = datetime.<span class="m">now</span>()
+s = now.<span class="m">strftime</span>(<span class="s">"%Y-%m-%d"</span>)
+t = datetime.<span class="m">strptime</span>(
+    <span class="s">"2024-01-15"</span>, <span class="s">"%Y-%m-%d"</span>
+)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">time_demo.go</span></div>
+<pre><span class="k">import</span> <span class="s">"time"</span>
+
+now := time.<span class="m">Now</span>()
+s := now.<span class="m">Format</span>(<span class="s">"2006-01-02"</span>)
+t, err := time.<span class="m">Parse</span>(
+    <span class="s">"2006-01-02"</span>,
+    <span class="s">"2024-01-15"</span>,
+)</pre>
+        </div>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">time_ops.go</span></div>
+<pre><span class="c">// Duration 計算</span>
+deadline := time.<span class="m">Now</span>().<span class="m">Add</span>(<span class="n">24</span> * time.Hour)
+remaining := time.<span class="m">Until</span>(deadline)  <span class="c">// time.Duration</span>
+
+<span class="c">// 比較時間</span>
+<span class="k">if</span> deadline.<span class="m">After</span>(time.<span class="m">Now</span>()) {
+    fmt.<span class="m">Println</span>(<span class="s">"還沒到期"</span>)
+}
+
+<span class="c">// 常用格式常數</span>
+time.<span class="m">Now</span>().<span class="m">Format</span>(time.RFC3339)     <span class="c">// "2024-01-15T10:30:00+08:00"</span>
+time.<span class="m">Now</span>().<span class="m">Format</span>(time.DateTime)    <span class="c">// "2024-01-15 10:30:00"</span>
+
+<span class="c">// 睡眠</span>
+time.<span class="m">Sleep</span>(<span class="n">500</span> * time.Millisecond)</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>slices / maps：泛型標準庫取代手寫迴圈</h3>
+      <p>Go 1.21 新增的 <code>slices</code> 和 <code>maps</code> 套件讓你不必再寫 <code>for</code> 迴圈搜尋或排序。它們用泛型實作，型別安全且效率好。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">collections.go</span></div>
+<pre><span class="k">import</span> (
+    <span class="s">"cmp"</span>
+    <span class="s">"maps"</span>
+    <span class="s">"slices"</span>
+)
+
+nums := []<span class="t">int</span>{<span class="n">3</span>, <span class="n">1</span>, <span class="n">4</span>, <span class="n">1</span>, <span class="n">5</span>}
+
+slices.<span class="m">Sort</span>(nums)                       <span class="c">// [1 1 3 4 5]（就地排序）</span>
+slices.<span class="m">Contains</span>(nums, <span class="n">4</span>)               <span class="c">// true</span>
+idx := slices.<span class="m">Index</span>(nums, <span class="n">5</span>)           <span class="c">// 4</span>
+slices.<span class="m">SortFunc</span>(nums, cmp.<span class="m">Compare</span>[<span class="t">int</span>]) <span class="c">// 自訂排序函式</span>
+
+<span class="c">// 自訂條件搜尋</span>
+found := slices.<span class="m">IndexFunc</span>(nums, <span class="k">func</span>(n <span class="t">int</span>) <span class="t">bool</span> {
+    <span class="k">return</span> n &gt; <span class="n">3</span>
+})
+
+m := <span class="k">map</span>[<span class="t">string</span>]<span class="t">int</span>{<span class="s">"a"</span>: <span class="n">1</span>, <span class="s">"b"</span>: <span class="n">2</span>}
+keys := slices.<span class="m">Collect</span>(maps.<span class="m">Keys</span>(m))  <span class="c">// 取所有 key（順序不定）</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ maps.Keys 回傳 iter.Seq</div>
+        <p>Go 1.23 起 <code>maps.Keys</code> 回傳 <code>iter.Seq[K]</code>（迭代器），用 <code>slices.Collect</code> 轉成 slice，或直接用 <code>for k := range maps.Keys(m)</code> 迭代。</p>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>定義一個含巢狀 struct 的 <code>User</code>（含 <code>Address</code>），加上 <code>json:"..."</code> tags，做 Marshal 後印出 JSON，再 Unmarshal 回 struct。</li>
+        <li>在 <code>User</code> 加一個 <code>Score int</code> 欄位並設 <code>omitempty</code>；驗證 Score 為零時 JSON 不含該欄位。</li>
+        <li>用 <code>time.Now().Format</code> 印出 <code>RFC3339</code>、<code>2006-01-02</code>、<code>15:04:05</code> 三種格式；再用 <code>time.Parse</code> 解析一個日期字串。</li>
+        <li>建一個 <code>[]string</code>，用 <code>slices.Sort</code> 排序、<code>slices.Contains</code> 搜尋、<code>slices.DeleteFunc</code> 過濾空字串。</li>
+        <li>用 <code>strconv.Atoi</code> 嘗試轉換 <code>"abc"</code>，正確處理 <code>err != nil</code> 並印出錯誤訊息。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>JSON tag 的 backtick 在 Go 是 raw string literal，裡面可直接放引號而不需跳脫。忘記大寫欄位是序列化最常見的坑——Marshal 出來的 JSON 若缺欄位，先查欄位名稱大小寫。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d12c1"><span class="c-text">能用 <code>json.Marshal</code> / <code>Unmarshal</code> 處理含 struct tags 的結構</span></li>
+      <li class="check"><input type="checkbox" data-check="d12c2"><span class="c-text">說得出 <code>omitempty</code> 的效果，以及小寫欄位為何不被序列化</span></li>
+      <li class="check"><input type="checkbox" data-check="d12c3"><span class="c-text">知道 Go time 格式化用參考時間 <code>2006-01-02 15:04:05</code>，能正確 Format / Parse</span></li>
+      <li class="check"><input type="checkbox" data-check="d12c4"><span class="c-text">能用 <code>slices.Sort</code> / <code>slices.Contains</code> 取代手寫迴圈</span></li>
+      <li class="check"><input type="checkbox" data-check="d12c5"><span class="c-text">能用 <code>strconv.Atoi</code> 並正確處理轉換失敗的 error</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/blog/json" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">JSON and Go</div>
+        <div class="r-desc">官方部落格，深入 encoding/json 原理與進階用法</div>
+      </a>
+      <a href="https://pkg.go.dev/encoding/json" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">encoding/json 套件</div>
+        <div class="r-desc">Decoder / Encoder / RawMessage / Number 等完整 API</div>
+      </a>
+      <a href="https://pkg.go.dev/time" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">time 套件</div>
+        <div class="r-desc">Time、Duration、Location，以及所有格式常數</div>
+      </a>
+      <a href="https://pkg.go.dev/slices" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">slices 套件</div>
+        <div class="r-desc">Go 1.21+ 泛型 slice 工具集，Sort/Contains/Compact/Delete</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-11.html"><span class="dir">← 上一天</span><span class="pg-title">Day 11 · 泛型 Generics</span></a>
+      <a class="next" href="day-13.html"><span class="dir">下一天 →</span><span class="pg-title">Day 13 · 測試入門</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 12 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

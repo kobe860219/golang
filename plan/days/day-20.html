@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 20 · 分層與基礎建設 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-20">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 20</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-19.html">← Day 19</a>
+      <a href="day-21.html">Day 21 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 20 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">分層與基礎建設</h1>
+    <p class="lede reveal">把作品骨架立起來——<b>handler → service → repository</b>，加上 <b>log/slog</b> 結構化日誌與錯誤處理 middleware。好的分層讓職責清晰、依賴單向，測試與擴充都變容易。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">layering</span>
+      <span class="chip">slog</span>
+      <span class="chip">config</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>分清各層職責與依賴方向：<code>handler</code>（HTTP）→ <code>service</code>（業務邏輯）→ <code>repository</code>（DB），DTO 在層間傳遞。</li>
+      <li>建立 <code>cmd/api/main.go</code> + <code>internal/</code> 的標準專案佈局，知道各目錄存放什麼。</li>
+      <li>用 <code>log/slog</code> 輸出結構化日誌（JSON 格式），並把 logger 以依賴注入傳入各層。</li>
+      <li>寫 <code>recover</code> middleware 防止 panic 讓整個伺服器崩潰，並統一把 error 轉為 JSON 回應。</li>
+      <li>用 config struct 集中管理設定，取代散落各處的魔法字串與環境變數讀取。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">分層架構在 Python 與 Go 都有對應——Go 靠 interface 而非繼承來串接各層。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / Flask</span><code>Blueprint / service / repo</code><small>藍圖分模組，service/repo 靠類別繼承或 duck typing 串接</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>handler / service / store（interface）</code><small>同樣分三層，靠 interface 明確定義契約，依賴指向內</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>import logging; logging.info("msg", extra={"key": v})</code><small>標準庫 logging，結構化需額外套件</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go 1.21+</span><code>slog.Info("msg", "key", val)</code><small>標準庫即支援結構化日誌；JSON handler 直接輸出機器可讀格式</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>pydantic BaseSettings / python-dotenv</code><small>型別化設定，從環境變數讀取</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>type Config struct { … }；os.Getenv</code><small>用 struct 集中設定，啟動時一次讀取，往後靠依賴注入傳入</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>分層職責與依賴方向</h3>
+      <p><b>handler</b> 只處理 HTTP：解析輸入、呼叫 service、寫回應。<b>service</b> 放業務邏輯，不知道 HTTP 或 DB 的細節。<b>repository（store）</b>封裝所有 DB 存取。<b>DTO</b> 跨層傳資料，但不含業務邏輯。<b>依賴方向永遠指向內層</b>——handler 依賴 service interface，service 依賴 store interface，store 依賴 DB。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">internal/service/product.go（概念示意）</span></div>
+<pre><span class="k">package</span> service
+
+<span class="c">// Store interface：service 只看這個合約，不管 SQLite 或 Postgres</span>
+<span class="k">type</span> <span class="t">ProductStore</span> <span class="k">interface</span> {
+    <span class="m">Create</span>(ctx <span class="t">context.Context</span>, p <span class="t">domain.Product</span>) (<span class="t">domain.Product</span>, <span class="t">error</span>)
+    <span class="m">GetByID</span>(ctx <span class="t">context.Context</span>, id <span class="t">int64</span>) (<span class="t">domain.Product</span>, <span class="t">error</span>)
+    <span class="m">List</span>(ctx <span class="t">context.Context</span>, filter <span class="t">domain.ProductFilter</span>) ([]<span class="t">domain.Product</span>, <span class="t">int</span>, <span class="t">error</span>)
+}
+
+<span class="k">type</span> <span class="t">ProductService</span> <span class="k">struct</span> {
+    store  <span class="t">ProductStore</span>
+    logger *<span class="t">slog.Logger</span>
+}
+
+<span class="k">func</span> <span class="m">NewProductService</span>(store <span class="t">ProductStore</span>, logger *<span class="t">slog.Logger</span>) *<span class="t">ProductService</span> {
+    <span class="k">return</span> &amp;<span class="t">ProductService</span>{store: store, logger: logger}
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ interface 定義在使用方</div>
+        <p>Go 慣用法：interface <b>定義在依賴它的那一側</b>（service package 定義 <code>ProductStore</code>），而非實作那側。這讓 service 完全不 import store package，依賴反轉自然達成。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>專案佈局：cmd / internal</h3>
+      <p><code>cmd/api/main.go</code> 是進入點，負責組裝（wire）所有依賴；<code>internal/</code> 放不對外公開的實作。<code>internal</code> 是 Go 編譯器強制的——外部模組無法 import 它，確保套件邊界清晰。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre>order-api/
+├── cmd/
+│   └── api/
+│       └── main.go          <span class="c"># 進入點：載設定、建 DB、組裝各層、啟動 server</span>
+├── internal/
+│   ├── domain/              <span class="c"># Product / Order / Inventory struct（純資料，無依賴）</span>
+│   ├── store/               <span class="c"># repository 實作（SQLite）</span>
+│   ├── service/             <span class="c"># 業務邏輯 + interface 定義</span>
+│   └── api/                 <span class="c"># HTTP handler + DTO + middleware</span>
+├── go.mod
+└── go.sum</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">cmd/api/main.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> (
+    <span class="s">"log/slog"</span>
+    <span class="s">"net/http"</span>
+    <span class="s">"os"</span>
+
+    <span class="s">"example/order-api/internal/api"</span>
+    <span class="s">"example/order-api/internal/service"</span>
+    <span class="s">"example/order-api/internal/store"</span>
+)
+
+<span class="k">func</span> <span class="m">main</span>() {
+    logger := slog.<span class="m">New</span>(slog.<span class="m">NewJSONHandler</span>(os.Stdout, <span class="k">nil</span>))
+
+    cfg := <span class="m">loadConfig</span>()            <span class="c"># 從環境變數讀取</span>
+    db := store.<span class="m">Open</span>(cfg.DSN)      <span class="c"># 建立 *sql.DB</span>
+    <span class="k">defer</span> db.<span class="m">Close</span>()
+
+    productStore := store.<span class="m">NewProductStore</span>(db)
+    productSvc   := service.<span class="m">NewProductService</span>(productStore, logger)
+
+    mux := api.<span class="m">NewRouter</span>(productSvc, logger)
+
+    logger.<span class="m">Info</span>(<span class="s">"server starting"</span>, <span class="s">"addr"</span>, cfg.Addr)
+    <span class="k">if</span> err := http.<span class="m">ListenAndServe</span>(cfg.Addr, mux); err != <span class="k">nil</span> {
+        logger.<span class="m">Error</span>(<span class="s">"server stopped"</span>, <span class="s">"err"</span>, err)
+        os.<span class="m">Exit</span>(<span class="m">1</span>)
+    }
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>log/slog：結構化日誌</h3>
+      <p>Go 1.21 起，<code>log/slog</code> 進入標準庫。它以 <b>key-value pair</b> 記錄日誌，配合 <code>JSONHandler</code> 輸出機器可讀的 JSON，讓 log aggregator（如 Grafana Loki）能直接查詢欄位。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">slog 基本用法</span></div>
+<pre><span class="k">import</span> <span class="s">"log/slog"</span>
+
+<span class="c">// 文字格式（開發期）</span>
+logger := slog.<span class="m">New</span>(slog.<span class="m">NewTextHandler</span>(os.Stderr, <span class="k">nil</span>))
+
+<span class="c">// JSON 格式（正式環境）</span>
+logger = slog.<span class="m">New</span>(slog.<span class="m">NewJSONHandler</span>(os.Stdout, &amp;<span class="t">slog.HandlerOptions</span>{
+    Level: slog.LevelInfo,
+}))
+
+<span class="c">// 記錄時附帶結構化欄位</span>
+logger.<span class="m">Info</span>(<span class="s">"product created"</span>,
+    <span class="s">"product_id"</span>, product.ID,
+    <span class="s">"name"</span>,       product.Name,
+)
+
+<span class="c">// 帶固定欄位的子 logger（每條 log 都會帶上 request_id）</span>
+reqLogger := logger.<span class="m">With</span>(<span class="s">"request_id"</span>, requestID)
+reqLogger.<span class="m">Info</span>(<span class="s">"handling request"</span>, <span class="s">"method"</span>, r.Method, <span class="s">"path"</span>, r.URL.Path)
+
+<span class="c">// Error 層級</span>
+logger.<span class="m">Error</span>(<span class="s">"db query failed"</span>, <span class="s">"err"</span>, err)</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 注入而非全域</div>
+        <p>避免使用 <code>slog.SetDefault</code> 搭配全域函式（如 <code>slog.Info(…)</code>）——這讓測試難以控制輸出。<b>把 <code>*slog.Logger</code> 以建構子注入各層</b>，就像注入 store 一樣，可維護性更高。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>Middleware：recover 與統一錯誤處理</h3>
+      <p>Middleware 是一個接受 <code>http.Handler</code>、回傳 <code>http.Handler</code> 的函式。<b>recover middleware</b> 捕捉 handler 裡的 panic，防止一次 panic 讓整個 process 崩潰；<b>error middleware</b> 把 handler 回傳的 error 統一轉為 JSON 錯誤回應。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">internal/api/middleware.go</span></div>
+<pre><span class="k">package</span> api
+
+<span class="k">import</span> (
+    <span class="s">"encoding/json"</span>
+    <span class="s">"log/slog"</span>
+    <span class="s">"net/http"</span>
+    <span class="s">"runtime/debug"</span>
+)
+
+<span class="c">// Recover：捕捉 panic，回 500 並記 log</span>
+<span class="k">func</span> <span class="m">Recover</span>(logger *<span class="t">slog.Logger</span>) <span class="k">func</span>(<span class="t">http.Handler</span>) <span class="t">http.Handler</span> {
+    <span class="k">return</span> <span class="k">func</span>(next <span class="t">http.Handler</span>) <span class="t">http.Handler</span> {
+        <span class="k">return</span> http.<span class="m">HandlerFunc</span>(<span class="k">func</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+            <span class="k">defer</span> <span class="k">func</span>() {
+                <span class="k">if</span> rec := <span class="m">recover</span>(); rec != <span class="k">nil</span> {
+                    logger.<span class="m">Error</span>(<span class="s">"panic recovered"</span>,
+                        <span class="s">"panic"</span>, rec,
+                        <span class="s">"stack"</span>, <span class="t">string</span>(debug.<span class="m">Stack</span>()),
+                    )
+                    <span class="m">writeError</span>(w, http.StatusInternalServerError, <span class="s">"internal server error"</span>)
+                }
+            }()
+            next.<span class="m">ServeHTTP</span>(w, r)
+        })
+    }
+}
+
+<span class="c">// RequestLogger：每個請求記一行 log</span>
+<span class="k">func</span> <span class="m">RequestLogger</span>(logger *<span class="t">slog.Logger</span>) <span class="k">func</span>(<span class="t">http.Handler</span>) <span class="t">http.Handler</span> {
+    <span class="k">return</span> <span class="k">func</span>(next <span class="t">http.Handler</span>) <span class="t">http.Handler</span> {
+        <span class="k">return</span> http.<span class="m">HandlerFunc</span>(<span class="k">func</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+            logger.<span class="m">Info</span>(<span class="s">"request"</span>, <span class="s">"method"</span>, r.Method, <span class="s">"path"</span>, r.URL.Path)
+            next.<span class="m">ServeHTTP</span>(w, r)
+        })
+    }
+}
+
+<span class="c">// writeError：統一 JSON 錯誤格式</span>
+<span class="k">func</span> <span class="m">writeError</span>(w <span class="t">http.ResponseWriter</span>, status <span class="t">int</span>, msg <span class="t">string</span>) {
+    w.<span class="m">Header</span>().<span class="m">Set</span>(<span class="s">"Content-Type"</span>, <span class="s">"application/json"</span>)
+    w.<span class="m">WriteHeader</span>(status)
+    json.<span class="m">NewEncoder</span>(w).<span class="m">Encode</span>(<span class="k">map</span>[<span class="t">string</span>]<span class="t">string</span>{<span class="s">"error"</span>: msg})
+}
+
+<span class="c">// chain：把多個 middleware 串起來</span>
+<span class="k">func</span> <span class="m">chain</span>(h <span class="t">http.Handler</span>, middlewares ...<span class="k">func</span>(<span class="t">http.Handler</span>) <span class="t">http.Handler</span>) <span class="t">http.Handler</span> {
+    <span class="k">for</span> i := <span class="m">len</span>(middlewares) - <span class="m">1</span>; i &gt;= <span class="m">0</span>; i-- {
+        h = middlewares[i](h)
+    }
+    <span class="k">return</span> h
+}</pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 分層的本質</h3>
+      <p>分層不是為了架構圖好看，而是為了<b>讓每一層只懂自己的語言</b>：handler 說 HTTP、service 說業務、store 說 SQL。層與層之間靠 interface 解耦，所以換掉 SQLite 改 Postgres 只需重寫 store，handler 和 service 完全不用動——這正是 Go 介面小而精的力量。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立 <code>cmd/api/main.go</code> + <code>internal/{domain,store,service,api}/</code> 目錄結構，把 Day 16–19 的程式碼依職責搬移過來。</li>
+        <li>在 <code>internal/service/</code> 定義 <code>ProductStore</code> interface，讓 <code>ProductService</code> 依賴 interface 而非 concrete struct。</li>
+        <li>在 <code>cmd/api/main.go</code> 用建構子手動組裝各層（store → service → handler），確認 <code>go build ./...</code> 通過。</li>
+        <li>加入 <code>log/slog</code> 的 JSONHandler，把 logger 注入 service 與 middleware；啟動後確認 stdout 輸出 JSON 格式日誌。</li>
+        <li>寫 <code>Recover</code> middleware 並掛上去：在某個 handler 裡故意 <code>panic("test")</code>，確認請求回 500 而伺服器仍繼續運作。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>Go 沒有 DI 框架也能活得很好——直接在 <code>main.go</code> 裡 <code>new</code> 各層並傳入建構子，稱為「manual wiring」，對中小型服務已完全夠用，而且一眼就看清楚依賴圖。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d20c1"><span class="c-text">說得出 handler / service / repository 各層的職責與依賴方向</span></li>
+      <li class="check"><input type="checkbox" data-check="d20c2"><span class="c-text">建立 <code>cmd/internal</code> 佈局並把程式碼依職責分到對應目錄</span></li>
+      <li class="check"><input type="checkbox" data-check="d20c3"><span class="c-text">用 <code>log/slog</code> JSONHandler 輸出結構化日誌，並以依賴注入傳入各層</span></li>
+      <li class="check"><input type="checkbox" data-check="d20c4"><span class="c-text">寫出 <code>Recover</code> middleware 並驗證 panic 不會讓伺服器崩潰</span></li>
+      <li class="check"><input type="checkbox" data-check="d20c5"><span class="c-text">在 <code>main.go</code> 完成 manual wiring，<code>go build ./...</code> 無錯</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://pkg.go.dev/log/slog" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">log/slog 套件</div>
+        <div class="r-desc">官方文件，涵蓋 Handler 選項、Level 控制、With / WithGroup 用法</div>
+      </a>
+      <a href="https://go.dev/blog/slog" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Structured Logging with slog</div>
+        <div class="r-desc">官方部落格，解釋設計決策與常見使用模式，包含自訂 Handler</div>
+      </a>
+      <a href="https://github.com/golang-standards/project-layout" target="_blank" rel="noopener">
+        <div class="r-kind">Reference</div>
+        <div class="r-title">Go 專案佈局參考</div>
+        <div class="r-desc">社群整理的目錄慣例（非官方標準），理解各目錄的意圖與取捨</div>
+      </a>
+      <a href="https://go.dev/doc/faq#x_in_std" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Effective Go · interfaces</div>
+        <div class="r-desc">理解 Go interface 為何小而隱含（implicit），以及如何設計依賴反轉</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-19.html"><span class="dir">← 上一天</span><span class="pg-title">Day 19 · 資料庫（二）· 交易與 migration</span></a>
+      <a class="next" href="day-21.html"><span class="dir">下一天 →</span><span class="pg-title">Day 21 · 專案核心 endpoints</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 20 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

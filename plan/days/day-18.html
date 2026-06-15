@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 18 · 資料庫（一）· database/sql — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-18">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 18</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-17.html">← Day 17</a>
+      <a href="day-19.html">Day 19 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 18 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">資料庫（一）· database/sql</h1>
+    <p class="lede reveal">Go 用標準的 <b>database/sql</b> 介面 + driver；先學原生 SQL，再決定要不要 sqlc/ORM。<b>sql.DB 是連線池</b>，不是單一連線——長壽共享，整個應用程式一份。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">database/sql</span>
+      <span class="chip">pool</span>
+      <span class="chip">scan</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>database/sql</code> + driver（<code>modernc.org/sqlite</code>）開啟資料庫連線並 <code>PingContext</code> 確認。</li>
+      <li>理解 <code>sql.DB</code> 是連線池而非單一連線，知道何時該用 <code>SetMaxOpenConns</code>。</li>
+      <li>用 <code>QueryRowContext</code> + <code>Scan</code> 查單列、<code>QueryContext</code> + <code>rows.Next</code> / <code>rows.Scan</code> 查多列。</li>
+      <li>用 <code>ExecContext</code> 執行寫入並讀取 <code>LastInsertId</code> / <code>RowsAffected</code>。</li>
+      <li>正確處理 <code>sql.ErrNoRows</code>、<code>defer rows.Close()</code>、<code>rows.Err()</code> 與 NULL 欄位。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>sqlite3.connect() / psycopg2.connect()</code><small>每次取得一個連線物件，手動管理</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>sql.Open(driver, dsn)</code><small>回傳 *sql.DB（連線池），長壽共享</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>SQLAlchemy Core（text() + execute()）</code><small>手寫 SQL，最接近 database/sql 的用法</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>db.QueryContext / db.ExecContext</code><small>直接手寫 SQL，標準庫，不需 ORM</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>cursor.fetchone() / cursor.fetchall()</code><small>結果是 tuple 或 dict，欄位靠索引或名稱取</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>rows.Scan(&amp;s.ID, &amp;s.Name, ...)</code><small>把欄位直接掃進 struct 欄位，型別安全</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>cursor.execute(sql, (val,))</code><small>佔位符 %s 或 ?，避免 SQL injection</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>db.ExecContext(ctx, sql, val)</code><small>SQLite 用 ?，PostgreSQL 用 $1 $2；永遠參數化</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>連線：sql.Open 與連線池</h3>
+      <p><code>sql.Open</code> 不立即建立連線——它只初始化連線池設定。第一次真正的連線在第一次查詢時發生，或用 <code>PingContext</code> 提前驗證。<code>*sql.DB</code> 應在整個應用程式的生命週期共享，<b>不要每次請求都重新開啟</b>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">db.go</span></div>
+<pre><span class="k">import</span> (
+    <span class="s">"context"</span>
+    <span class="s">"database/sql"</span>
+    <span class="s">"time"</span>
+    _ <span class="s">"modernc.org/sqlite"</span>  <span class="c">// 副作用 import：註冊 driver</span>
+)
+
+<span class="k">func</span> <span class="m">openDB</span>(dsn <span class="t">string</span>) (*<span class="t">sql.DB</span>, <span class="k">error</span>) {
+    db, err := <span class="n">sql</span>.<span class="m">Open</span>(<span class="s">"sqlite"</span>, dsn)
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="k">nil</span>, err
+    }
+    <span class="c">// 連線池調校（SQLite 建議 MaxOpen=1 避免鎖）</span>
+    db.<span class="m">SetMaxOpenConns</span>(1)
+    db.<span class="m">SetConnMaxLifetime</span>(0)
+
+    ctx, cancel := context.<span class="m">WithTimeout</span>(context.<span class="m">Background</span>(), <span class="m">5</span>*time.<span class="t">Second</span>)
+    <span class="k">defer</span> <span class="m">cancel</span>()
+
+    <span class="k">if</span> err = db.<span class="m">PingContext</span>(ctx); err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="k">nil</span>, err
+    }
+    <span class="k">return</span> db, <span class="k">nil</span>
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>查詢：QueryRowContext 與 QueryContext</h3>
+      <p>單列用 <code>QueryRowContext</code>，多列用 <code>QueryContext</code>。多列時<b>一定要 <code>defer rows.Close()</code></b>，迴圈結束後<b>一定要檢查 <code>rows.Err()</code></b>，這兩步漏掉會造成連線洩漏或靜默丟失錯誤。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">repo.go</span></div>
+<pre><span class="k">type</span> <span class="t">Product</span> <span class="k">struct</span> {
+    ID    <span class="t">int64</span>
+    Name  <span class="t">string</span>
+    Stock <span class="t">int</span>
+}
+
+<span class="c">// 查單列</span>
+<span class="k">func</span> (r *<span class="t">SQLProductRepo</span>) <span class="m">GetByID</span>(ctx <span class="t">context.Context</span>, id <span class="t">int64</span>) (<span class="t">Product</span>, <span class="k">error</span>) {
+    <span class="k">var</span> p <span class="t">Product</span>
+    err := r.db.<span class="m">QueryRowContext</span>(ctx,
+        <span class="s">"SELECT id, name, stock FROM products WHERE id = ?"</span>, id,
+    ).<span class="m">Scan</span>(&amp;p.ID, &amp;p.Name, &amp;p.Stock)
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="t">Product</span>{}, err  <span class="c">// sql.ErrNoRows 在此傳出</span>
+    }
+    <span class="k">return</span> p, <span class="k">nil</span>
+}
+
+<span class="c">// 查多列</span>
+<span class="k">func</span> (r *<span class="t">SQLProductRepo</span>) <span class="m">List</span>(ctx <span class="t">context.Context</span>) ([]<span class="t">Product</span>, <span class="k">error</span>) {
+    rows, err := r.db.<span class="m">QueryContext</span>(ctx, <span class="s">"SELECT id, name, stock FROM products"</span>)
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="k">nil</span>, err
+    }
+    <span class="k">defer</span> rows.<span class="m">Close</span>()            <span class="c">// 必要：釋放連線回池</span>
+
+    <span class="k">var</span> products []<span class="t">Product</span>
+    <span class="k">for</span> rows.<span class="m">Next</span>() {
+        <span class="k">var</span> p <span class="t">Product</span>
+        <span class="k">if</span> err := rows.<span class="m">Scan</span>(&amp;p.ID, &amp;p.Name, &amp;p.Stock); err != <span class="k">nil</span> {
+            <span class="k">return</span> <span class="k">nil</span>, err
+        }
+        products = <span class="k">append</span>(products, p)
+    }
+    <span class="k">if</span> err := rows.<span class="m">Err</span>(); err != <span class="k">nil</span> {  <span class="c">// 必要：迭代途中的錯誤</span>
+        <span class="k">return</span> <span class="k">nil</span>, err
+    }
+    <span class="k">return</span> products, <span class="k">nil</span>
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">⚠ 三個不能省的步驟</div>
+        <p><b>defer rows.Close()</b>：防止連線洩漏，即使中途 return 也會執行。<br>
+        <b>rows.Err()</b>：迴圈正常結束不代表沒有錯誤，驅動程式可能在迭代途中設定錯誤。<br>
+        <b>context 版方法</b>：一律用 <code>QueryContext</code> / <code>ExecContext</code> 而非舊式無 ctx 版本，讓呼叫方可以設定 timeout。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>寫入：ExecContext 與結果</h3>
+      <p><code>ExecContext</code> 用於 INSERT / UPDATE / DELETE，回傳 <code>sql.Result</code> 可取得 <code>LastInsertId</code>（SQLite）或 <code>RowsAffected</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">repo.go</span></div>
+<pre><span class="k">func</span> (r *<span class="t">SQLProductRepo</span>) <span class="m">Create</span>(ctx <span class="t">context.Context</span>, name <span class="t">string</span>, stock <span class="t">int</span>) (<span class="t">int64</span>, <span class="k">error</span>) {
+    result, err := r.db.<span class="m">ExecContext</span>(ctx,
+        <span class="s">"INSERT INTO products (name, stock) VALUES (?, ?)"</span>,
+        name, stock,
+    )
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="m">0</span>, err
+    }
+    id, err := result.<span class="m">LastInsertId</span>()
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="m">0</span>, err
+    }
+    <span class="k">return</span> id, <span class="k">nil</span>
+}</pre>
+      </div>
+      <p>PostgreSQL 用 <code>$1, $2</code> 佔位符而非 <code>?</code>；換 driver 時這是唯一需要調整的地方。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>進階：NULL 處理、prepared statement 與 sqlc/sqlx</h3>
+      <p>資料庫 NULL 在 Go 裡要用 <code>sql.NullString</code>、<code>sql.NullInt64</code> 等包裝型別，或讓 Scan 目標改成指標。<b>sqlc</b> 可從 SQL 產生型別安全的 Go 程式碼，適合中大型專案。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">NULL 處理</span></div>
+<pre><span class="k">type</span> <span class="t">Order</span> <span class="k">struct</span> {
+    ID      <span class="t">int64</span>
+    Note    <span class="n">sql</span>.<span class="t">NullString</span>  <span class="c">// 可為 NULL</span>
+}
+
+<span class="k">var</span> o <span class="t">Order</span>
+err := row.<span class="m">Scan</span>(&amp;o.ID, &amp;o.Note)
+<span class="k">if</span> o.Note.<span class="n">Valid</span> {
+    fmt.<span class="m">Println</span>(o.Note.<span class="t">String</span>)
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">Prepared statement</span></div>
+<pre><span class="c">// 高頻查詢可預先 prepare</span>
+stmt, err := db.<span class="m">PrepareContext</span>(ctx,
+    <span class="s">"SELECT id, name FROM products WHERE id=?"</span>,
+)
+<span class="k">if</span> err != <span class="k">nil</span> { <span class="c">/* ... */</span> }
+<span class="k">defer</span> stmt.<span class="m">Close</span>()
+
+<span class="c">// 之後重複使用 stmt.QueryRowContext</span>
+err = stmt.<span class="m">QueryRowContext</span>(ctx, id).<span class="m">Scan</span>(&amp;p.ID, &amp;p.Name)</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ sqlc vs sqlx</div>
+        <p><b>sqlc</b>：你寫 SQL，工具產生 Go 型別與函式，零反射，型別完全安全——capstone 首選。<b>sqlx</b>：擴充 database/sql，支援 <code>StructScan</code> 與命名參數，不用寫 Scan 參數列——輕量升級。兩者都從原生 SQL 出發，不是 ORM。</p>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>用 <code>go get modernc.org/sqlite</code> 加入 SQLite driver（純 Go，無需 CGO），在 <code>openDB</code> 函式用 <code>PingContext</code> 確認連線。</li>
+        <li>用 <code>ExecContext</code> 建立 <code>products</code> 資料表（<code>CREATE TABLE IF NOT EXISTS</code>），再 INSERT 三筆測試資料，取回各自的 <code>LastInsertId</code>。</li>
+        <li>用 <code>QueryRowContext</code> + <code>Scan</code> 查出其中一筆 product，Scan 到 <code>Product</code> struct；刻意查一個不存在的 id，確認能正確判斷 <code>errors.Is(err, sql.ErrNoRows)</code>。</li>
+        <li>用 <code>QueryContext</code> 列出全部 products，確認 <code>defer rows.Close()</code> 與 <code>rows.Err()</code> 都有寫。</li>
+        <li>在 product 資料表加入一個可為 NULL 的 <code>description</code> 欄位，用 <code>sql.NullString</code> 正確 Scan。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>SQLite driver 以副作用 import 方式載入：<code>import _ "modernc.org/sqlite"</code>。<code>sql.Open</code> 的第一個參數必須與 driver 自行 Register 的名稱一致，<code>modernc.org/sqlite</code> 使用 <code>"sqlite"</code>。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d18c1"><span class="c-text">能解釋 *sql.DB 是連線池而非單一連線，以及為何不應每次請求重新 Open</span></li>
+      <li class="check"><input type="checkbox" data-check="d18c2"><span class="c-text">成功用 ExecContext INSERT 資料並取回 LastInsertId</span></li>
+      <li class="check"><input type="checkbox" data-check="d18c3"><span class="c-text">用 QueryRowContext + Scan 查單筆，並正確處理 sql.ErrNoRows</span></li>
+      <li class="check"><input type="checkbox" data-check="d18c4"><span class="c-text">用 QueryContext 查多筆，defer rows.Close() 與 rows.Err() 都到位</span></li>
+      <li class="check"><input type="checkbox" data-check="d18c5"><span class="c-text">用 sql.NullString 處理了可為 NULL 的欄位</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/doc/database/open-handle" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Accessing a relational database</div>
+        <div class="r-desc">go.dev 官方教學，從 sql.Open 到 Query 全流程，附錯誤處理說明</div>
+      </a>
+      <a href="https://pkg.go.dev/database/sql" target="_blank" rel="noopener">
+        <div class="r-kind">Pkg</div>
+        <div class="r-title">database/sql 套件</div>
+        <div class="r-desc">標準庫完整 API，QueryRowContext / ExecContext / NullString 都在這</div>
+      </a>
+      <a href="https://sqlc.dev" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">sqlc</div>
+        <div class="r-desc">從 SQL 產生型別安全 Go 程式碼；capstone 訂單 API 的推薦選擇</div>
+      </a>
+      <a href="https://pkg.go.dev/github.com/jmoiron/sqlx" target="_blank" rel="noopener">
+        <div class="r-kind">Pkg</div>
+        <div class="r-title">sqlx</div>
+        <div class="r-desc">database/sql 的輕量擴充，StructScan 省去手寫 Scan 欄位列表</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-17.html"><span class="dir">← 上一天</span><span class="pg-title">Day 17 · 依賴組裝與設定</span></a>
+      <a class="next" href="day-19.html"><span class="dir">下一天 →</span><span class="pg-title">Day 19 · 資料庫（二）· 交易與 migration</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 18 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

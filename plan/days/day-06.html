@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 06 · interface — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-06">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 06</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-05.html">← Day 05</a>
+      <a href="day-07.html">Day 07 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 06 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Go 直覺</span>
+    </div>
+    <h1 class="day-title reveal">interface</h1>
+    <p class="lede reveal">Go 的 <b>interface</b> 是隱式實作（duck typing 的靜態版）——只要型別有對應的方法，不用宣告就自動滿足。這對 Python 人其實很親切，差別是編譯器會在編譯期幫你確認，而非執行期炸掉。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">interface</span>
+      <span class="chip">type switch</span>
+      <span class="chip">io.Reader</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>定義 <code>interface</code> 並讓多個 struct 隱式實作它（不用 <code>implements</code> 關鍵字）。</li>
+      <li>說出 Go 小介面哲學：一個 interface 盡量只有一個方法，<code>io.Reader</code> 就是最佳示範。</li>
+      <li>使用空介面 <code>any</code>（即 <code>interface{}</code>）與 type assertion（<code>v, ok := x.(T)</code>）安全地提取值。</li>
+      <li>寫出 <code>type switch</code> 根據執行期型別分派邏輯。</li>
+      <li>理解 <code>io.Reader</code>、<code>fmt.Stringer</code> 等標準庫介面的設計，以及 <code>error</code> 本身也是一個 interface。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的鴨子定型（duck typing）在 Go 裡有了靜態檢查版——概念相同，安全性更高。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>Protocol / duck typing</code><small>只要有對應方法就能用，執行期才知道是否滿足</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>interface（隱式滿足）</code><small>有對應方法即自動滿足，編譯期確認，零運行成本</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>isinstance(x, SomeClass)</code><small>執行期型別檢查</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>switch x.(type) { case T: ... }</code><small>type switch，安全、窮舉，編譯器輔助</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>def __str__(self) -&gt; str</code><small>魔術方法，print() 自動呼叫</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>func (t T) String() string</code><small>實作 fmt.Stringer，fmt.Println 自動偵測</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>隱式實作——有方法就滿足</h3>
+      <p>Go 的 interface 不需要 <code>implements</code> 關鍵字。只要型別具有 interface 要求的所有方法，就<b>自動滿足</b>。這讓 interface 常在<b>使用端</b>定義，而非實作端，大幅降低耦合。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">shape.py</span></div>
+<pre><span class="k">from</span> abc <span class="k">import</span> ABC, abstractmethod
+
+<span class="k">class</span> <span class="t">Shape</span>(ABC):
+    <span class="k">@abstractmethod</span>
+    <span class="k">def</span> <span class="m">area</span>(<span class="k">self</span>) -&gt; <span class="t">float</span>:
+        ...
+
+<span class="k">class</span> <span class="t">Circle</span>(<span class="t">Shape</span>):  <span class="c"># 明確繼承</span>
+    <span class="k">def</span> <span class="m">area</span>(<span class="k">self</span>): ...</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">shape.go</span></div>
+<pre><span class="k">type</span> <span class="t">Shape</span> <span class="k">interface</span> {
+    <span class="m">Area</span>() <span class="t">float64</span>
+}
+
+<span class="k">type</span> <span class="t">Circle</span> <span class="k">struct</span> { Radius <span class="t">float64</span> }
+
+<span class="c">// 不用宣告實作 Shape，有方法就滿足</span>
+<span class="k">func</span> (c <span class="t">Circle</span>) <span class="m">Area</span>() <span class="t">float64</span> {
+    <span class="k">return</span> <span class="n">3.14159</span> * c.Radius * c.Radius
+}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ interface 常在使用端定義</div>
+        <p>Go 慣用法：<b>接受 interface、回傳 struct</b>。函式參數宣告 interface，讓呼叫端可替換實作（方便測試 mock）；回傳值用具體型別，讓呼叫端知道確切型別。別過度抽象——只在真正需要替換時才抽出 interface。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>小介面哲學：一個方法就夠</h3>
+      <p>Go 標準庫的 interface 極度精簡。<code>io.Reader</code> 只有一個 <code>Read</code> 方法，卻讓整個 I/O 生態系（檔案、網路、記憶體緩衝）都可互換。<b>介面越小，組合越靈活。</b></p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">io_example.go</span></div>
+<pre><span class="c">// io.Reader 定義（標準庫中就這麼簡單）</span>
+<span class="k">type</span> <span class="t">Reader</span> <span class="k">interface</span> {
+    <span class="m">Read</span>(p []<span class="t">byte</span>) (n <span class="t">int</span>, err <span class="t">error</span>)
+}
+
+<span class="c">// 接受 io.Reader，可傳入 os.File / bytes.Buffer / http.Body...</span>
+<span class="k">func</span> <span class="m">countBytes</span>(r <span class="t">io.Reader</span>) (<span class="t">int</span>, <span class="t">error</span>) {
+    buf := <span class="k">make</span>([]<span class="t">byte</span>, <span class="n">512</span>)
+    total := <span class="n">0</span>
+    <span class="k">for</span> {
+        n, err := r.<span class="m">Read</span>(buf)
+        total += n
+        <span class="k">if</span> err == io.EOF {
+            <span class="k">return</span> total, <span class="k">nil</span>
+        }
+        <span class="k">if</span> err != <span class="k">nil</span> {
+            <span class="k">return</span> total, err
+        }
+    }
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>any 與 type assertion / type switch</h3>
+      <p><code>any</code>（等同 <code>interface{}</code>）可存放任意值，但存入就失去靜態型別資訊。要取出時用 type assertion；需要多個型別分派時用 type switch。永遠用兩回傳值形式（<code>v, ok := x.(T)</code>）避免 panic。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">typeswitch.go</span></div>
+<pre><span class="k">func</span> <span class="m">describe</span>(x <span class="t">any</span>) <span class="t">string</span> {
+    <span class="k">switch</span> v := x.(<span class="k">type</span>) {
+    <span class="k">case</span> <span class="t">int</span>:
+        <span class="k">return</span> fmt.<span class="m">Sprintf</span>(<span class="s">"整數 %d"</span>, v)
+    <span class="k">case</span> <span class="t">string</span>:
+        <span class="k">return</span> fmt.<span class="m">Sprintf</span>(<span class="s">"字串 %q"</span>, v)
+    <span class="k">case</span> <span class="t">Shape</span>:
+        <span class="k">return</span> fmt.<span class="m">Sprintf</span>(<span class="s">"形狀，面積 %.2f"</span>, v.<span class="m">Area</span>())
+    <span class="k">default</span>:
+        <span class="k">return</span> <span class="s">"未知型別"</span>
+    }
+}
+
+<span class="c">// 安全 assertion（兩回傳值）</span>
+s, ok := x.(<span class="t">string</span>)
+<span class="k">if</span> !ok {
+    <span class="c">// x 不是 string，ok == false，s 是零值</span>
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>標準庫 interface：Stringer、error、io</h3>
+      <p>標準庫定義了許多只有 1–2 個方法的 interface，你只要實作對應方法就能融入整個生態系。<code>error</code> 本身也是一個 interface，這正是 Day 07 的主題。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">stringer.go</span></div>
+<pre><span class="c">// fmt.Stringer — 相當於 Python __str__</span>
+<span class="k">type</span> <span class="t">Stringer</span> <span class="k">interface</span> {
+    <span class="m">String</span>() <span class="t">string</span>
+}
+
+<span class="k">type</span> <span class="t">Point</span> <span class="k">struct</span>{ X, Y <span class="t">int</span> }
+
+<span class="k">func</span> (p <span class="t">Point</span>) <span class="m">String</span>() <span class="t">string</span> {
+    <span class="k">return</span> fmt.<span class="m">Sprintf</span>(<span class="s">"(%d, %d)"</span>, p.X, p.Y)
+}
+
+p := <span class="t">Point</span>{<span class="n">3</span>, <span class="n">4</span>}
+fmt.<span class="m">Println</span>(p)  <span class="c">// 輸出：(3, 4)，自動偵測 Stringer</span>
+
+<span class="c">// error interface（Day 07 深入）</span>
+<span class="k">type</span> <span class="t">error</span> <span class="k">interface</span> {
+    <span class="m">Error</span>() <span class="t">string</span>
+}</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>定義 <code>Shape</code> interface（含 <code>Area() float64</code> 與 <code>Perimeter() float64</code>），實作 <code>Circle</code> 與 <code>Rectangle</code> 兩個 struct 滿足它，寫一個 <code>printShapeInfo(s Shape)</code> 函式印出面積與周長。</li>
+        <li>讓 <code>Circle</code> 實作 <code>fmt.Stringer</code>，用 <code>fmt.Println</code> 印出，觀察自動偵測的效果。</li>
+        <li>寫一個接受 <code>io.Reader</code> 的函式 <code>readAll(r io.Reader) string</code>，分別傳入 <code>strings.NewReader</code> 與 <code>os.Stdin</code> 呼叫，確認都能運作。</li>
+        <li>寫 <code>describe(x any) string</code> 用 type switch 處理 <code>int</code>、<code>string</code>、<code>Shape</code>、其他情況，並用 type assertion 的兩回傳值形式安全取出 string。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>interface 的滿足在 Go 是隱式的，但可以用編譯期斷言 <code>var _ Shape = Circle{}</code> 強制讓編譯器驗證——常見於 package 頂層。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d6c1"><span class="c-text">能定義 interface 並讓多個 struct 隱式滿足，不寫任何 implements</span></li>
+      <li class="check"><input type="checkbox" data-check="d6c2"><span class="c-text">說得出「接受 interface、回傳 struct」慣用法及其好處</span></li>
+      <li class="check"><input type="checkbox" data-check="d6c3"><span class="c-text">用 type assertion 的兩回傳值形式（v, ok）安全取出值</span></li>
+      <li class="check"><input type="checkbox" data-check="d6c4"><span class="c-text">寫出 type switch 處理多種型別分派</span></li>
+      <li class="check"><input type="checkbox" data-check="d6c5"><span class="c-text">實作 fmt.Stringer，並用接受 io.Reader 的函式處理不同來源</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/doc/effective_go#interfaces" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Effective Go · Interfaces</div>
+        <div class="r-desc">Go 核心團隊對 interface 設計哲學的原文說明</div>
+      </a>
+      <a href="https://go.dev/tour/methods/9" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">A Tour of Go · Interfaces</div>
+        <div class="r-desc">從隱式實作到 type switch 的互動練習</div>
+      </a>
+      <a href="https://pkg.go.dev/io" target="_blank" rel="noopener">
+        <div class="r-kind">Pkg</div>
+        <div class="r-title">pkg.go.dev/io</div>
+        <div class="r-desc">io 套件所有 interface 定義，Reader / Writer / Closer / Seeker</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">編譯期 interface 驗證</div>
+        <div class="r-desc">在 package 頂層加 <code>var _ io.Reader = (*MyType)(nil)</code> 讓編譯器立即驗證實作，不用等到執行期</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-05.html"><span class="dir">← 上一天</span><span class="pg-title">Day 05 · struct 與方法</span></a>
+      <a class="next" href="day-07.html"><span class="dir">下一天 →</span><span class="pg-title">Day 07 · error 處理</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 06 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

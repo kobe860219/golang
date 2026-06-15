@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 07 · error 處理 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-07">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 07</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-06.html">← Day 06</a>
+      <a href="day-08.html">Day 08 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 07 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Go 直覺</span>
+    </div>
+    <h1 class="day-title reveal">error 處理</h1>
+    <p class="lede reveal">最大的心智轉換——Go 沒有 <b>try/except</b>，<b>error 是普通回傳值</b>，靠 <b>if err != nil</b> 顯式處理。這不是語言缺陷，而是設計決策：讓錯誤路徑與正常路徑一樣清晰可追蹤，永遠不會被靜默吞掉。</p>
+    <div class="chips reveal">
+      <span class="chip star">error</span>
+      <span class="chip">%w</span>
+      <span class="chip">errors.Is/As</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>說出 <code>error</code> 是 interface（<code>Error() string</code>），函式慣例回傳 <code>(T, error)</code>，呼叫端用 <code>if err != nil</code> 處理。</li>
+      <li>用 <code>errors.New</code> 建立簡單 error，用 <code>fmt.Errorf("...: %w", err)</code> 包裝並保留錯誤鏈。</li>
+      <li>用 <code>errors.Is</code> 比對 sentinel error（如 <code>sql.ErrNoRows</code>），用 <code>errors.As</code> 從錯誤鏈取出特定型別。</li>
+      <li>定義 sentinel error 與自訂 error 型別（實作 <code>Error() string</code>）。</li>
+      <li>說出 <code>panic</code>/<code>recover</code> 的正確時機，以及為何不能當 try/except 使用。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">轉換思維的關鍵：error 不是例外事件，是函式的正常回傳值之一。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>try: ... except Exception as e: ...</code><small>例外隱式傳播，未捕捉就往上冒泡</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>val, err := f(); if err != nil { ... }</code><small>明確回傳，呼叫端必須決定怎麼處理</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>raise ValueError("bad input")</code><small>拋出例外，中斷執行流</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>return nil, fmt.Errorf("bad input: %w", err)</code><small>回傳 error 值，包裝原始錯誤</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>class NotFoundError(Exception): ...</code><small>繼承 Exception 自訂例外類別</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>type NotFoundError struct { ID int }; func (e *NotFoundError) Error() string</code><small>實作 error interface，不需繼承</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>except SpecificError as e: ...</code><small>捕捉特定型別例外</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>errors.Is(err, ErrNotFound) / errors.As(err, &amp;target)</code><small>比對 sentinel 或從鏈中提取特定型別</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>error 是值——介面的回傳值</h3>
+      <p><code>error</code> 是內建 interface，只有一個方法 <code>Error() string</code>。慣例是函式把 error 放在最後一個回傳值；呼叫端立即用 <code>if err != nil</code> 處理，不處理就繼續往上回傳（<code>return ..., err</code>）。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">file.py</span></div>
+<pre><span class="k">def</span> <span class="m">read_file</span>(path: <span class="t">str</span>) -&gt; <span class="t">str</span>:
+    <span class="k">try</span>:
+        <span class="k">with</span> <span class="m">open</span>(path) <span class="k">as</span> f:
+            <span class="k">return</span> f.<span class="m">read</span>()
+    <span class="k">except</span> <span class="t">OSError</span> <span class="k">as</span> e:
+        <span class="k">raise</span> <span class="t">RuntimeError</span>(<span class="s">f"無法讀取: {e}"</span>)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">file.go</span></div>
+<pre><span class="k">func</span> <span class="m">readFile</span>(path <span class="t">string</span>) (<span class="t">string</span>, <span class="t">error</span>) {
+    data, err := os.<span class="m">ReadFile</span>(path)
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="s">""</span>, fmt.<span class="m">Errorf</span>(<span class="s">"無法讀取 %s: %w"</span>, path, err)
+    }
+    <span class="k">return</span> <span class="t">string</span>(data), <span class="k">nil</span>
+}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 永遠不要忽略 error</div>
+        <p>用 <code>_</code> 丟掉 error（<code>val, _ := f()</code>）在大多數情況是壞習慣。如果你確定不會錯，請留下明確的註解說明理由。<code>go vet</code> 與 <code>staticcheck</code> 會警告常見的遺漏。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>建立與包裝：errors.New 與 fmt.Errorf %w</h3>
+      <p><code>errors.New</code> 建立不帶額外資訊的簡單 error。<code>fmt.Errorf("...: %w", err)</code> 可在訊息中<b>包裝</b>原始 error，形成錯誤鏈（error chain）——呼叫端可用 <code>errors.Is</code>/<code>errors.As</code> 穿透鏈查詢原始錯誤。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">wrap.go</span></div>
+<pre><span class="k">import</span> (
+    <span class="s">"errors"</span>
+    <span class="s">"fmt"</span>
+)
+
+<span class="c">// 簡單建立</span>
+err1 := errors.<span class="m">New</span>(<span class="s">"連線失敗"</span>)
+
+<span class="c">// 包裝：保留原始錯誤鏈（%w）</span>
+<span class="k">func</span> <span class="m">queryUser</span>(id <span class="t">int</span>) (*<span class="t">User</span>, <span class="t">error</span>) {
+    u, err := db.<span class="m">FindByID</span>(id)
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="k">nil</span>, fmt.<span class="m">Errorf</span>(<span class="s">"queryUser id=%d: %w"</span>, id, err)
+    }
+    <span class="k">return</span> u, <span class="k">nil</span>
+}
+
+<span class="c">// %v 只格式化訊息，%w 同時保留 unwrap 鏈</span>
+<span class="c">// 選 %w 才能在外層用 errors.Is / errors.As 穿透</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>檢查錯誤：errors.Is 與 errors.As</h3>
+      <p><code>errors.Is(err, target)</code> 遞迴展開錯誤鏈，比對 sentinel error（值相等）。<code>errors.As(err, &amp;target)</code> 遞迴找到可賦值給 <code>target</code> 型別的第一個 error 並填入。<b>不要用 <code>==</code> 直接比較包裝過的 error。</b></p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">check.go</span></div>
+<pre><span class="k">import</span> (
+    <span class="s">"database/sql"</span>
+    <span class="s">"errors"</span>
+)
+
+result, err := <span class="m">queryUser</span>(<span class="n">42</span>)
+<span class="k">if</span> err != <span class="k">nil</span> {
+    <span class="c">// errors.Is：穿透鏈比對 sentinel</span>
+    <span class="k">if</span> errors.<span class="m">Is</span>(err, sql.ErrNoRows) {
+        <span class="c">// 查無此人，非致命</span>
+        <span class="k">return</span> <span class="k">nil</span>, <span class="t">ErrNotFound</span>
+    }
+
+    <span class="c">// errors.As：提取特定型別</span>
+    <span class="k">var</span> pgErr *<span class="t">pgconn.PgError</span>
+    <span class="k">if</span> errors.<span class="m">As</span>(err, &amp;pgErr) {
+        log.<span class="m">Printf</span>(<span class="s">"PostgreSQL 錯誤碼: %s"</span>, pgErr.Code)
+    }
+    <span class="k">return</span> <span class="k">nil</span>, err
+}
+<span class="k">return</span> result, <span class="k">nil</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>自訂 error 型別與 sentinel error</h3>
+      <p>Sentinel error 是套件層級的 error 變數（<code>var ErrNotFound = errors.New(...)</code>），讓呼叫端用 <code>errors.Is</code> 比對。自訂 error 型別實作 <code>Error() string</code> 方法，可帶額外欄位（如 HTTP 狀態碼、資源 ID），讓呼叫端用 <code>errors.As</code> 取出。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">errors.go</span></div>
+<pre><span class="c">// sentinel error：套件層級，可比對</span>
+<span class="k">var</span> <span class="t">ErrNotFound</span> = errors.<span class="m">New</span>(<span class="s">"resource not found"</span>)
+
+<span class="c">// 自訂 error 型別：帶額外資訊</span>
+<span class="k">type</span> <span class="t">ValidationError</span> <span class="k">struct</span> {
+    Field   <span class="t">string</span>
+    Message <span class="t">string</span>
+}
+
+<span class="k">func</span> (e *<span class="t">ValidationError</span>) <span class="m">Error</span>() <span class="t">string</span> {
+    <span class="k">return</span> fmt.<span class="m">Sprintf</span>(<span class="s">"validation: %s — %s"</span>, e.Field, e.Message)
+}
+
+<span class="c">// 呼叫端用 errors.As 取出</span>
+<span class="k">var</span> valErr *<span class="t">ValidationError</span>
+<span class="k">if</span> errors.<span class="m">As</span>(err, &amp;valErr) {
+    fmt.<span class="m">Printf</span>(<span class="s">"欄位 %s 驗證失敗：%s\n"</span>, valErr.Field, valErr.Message)
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">05</span>panic / recover：最後手段</h3>
+      <p><code>panic</code> 用於<b>真正無法恢復的程式錯誤</b>（如 nil dereference、index out of range、不變量違反），不是正常錯誤流程的替代品。<code>recover</code> 只能在 <code>defer</code> 函式內呼叫，用於 library 邊界防止 panic 洩漏給呼叫方。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">panic.go</span></div>
+<pre><span class="c">// 正確：在 library 邊界用 defer + recover 攔截</span>
+<span class="k">func</span> <span class="m">SafeExecute</span>(fn <span class="k">func</span>()) (err <span class="t">error</span>) {
+    <span class="k">defer</span> <span class="k">func</span>() {
+        <span class="k">if</span> r := <span class="m">recover</span>(); r != <span class="k">nil</span> {
+            err = fmt.<span class="m">Errorf</span>(<span class="s">"panic: %v"</span>, r)
+        }
+    }()
+    <span class="m">fn</span>()
+    <span class="k">return</span> <span class="k">nil</span>
+}
+
+<span class="c">// 錯誤：把 panic 當 raise/throw 用</span>
+<span class="c">// panic("user not found")  ← 不要這樣，應回傳 error</span>
+
+<span class="c">// 合理使用：程式不變量違反</span>
+<span class="k">func</span> <span class="m">mustPositive</span>(n <span class="t">int</span>) <span class="t">int</span> {
+    <span class="k">if</span> n &lt;= <span class="n">0</span> {
+        <span class="k">panic</span>(fmt.<span class="m">Sprintf</span>(<span class="s">"mustPositive: got %d"</span>, n))
+    }
+    <span class="k">return</span> n
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ panic 的判斷原則</div>
+        <p>問自己：「這個錯誤是<b>呼叫方能預期且應該處理的嗎</b>？」——是的話回傳 error；不是（如程式邏輯根本不應發生的情況）才用 panic。標準庫中 <code>Must</code> 系列函式（如 <code>template.Must</code>）是常見模式：初始化失敗就 panic，因為程式無法在沒有它的情況下啟動。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Go 的 <code>if err != nil</code> 看起來囉嗦，但它讓每一條<b>錯誤路徑都顯而易見</b>——你不可能不小心吞掉一個例外，也不會有隱藏的控制流跳轉。這正是 Go <b>明確至上</b>哲學最直接的體現。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>寫一個 <code>divide(a, b float64) (float64, error)</code> 函式，b 為零時回傳 error；在 <code>main</code> 中呼叫並正確處理 <code>if err != nil</code>。</li>
+        <li>用 <code>fmt.Errorf("divide: %w", err)</code> 包裝上一題的 error，在外層呼叫端用 <code>errors.Is</code> 比對原始 sentinel error，驗證穿透鏈的效果。</li>
+        <li>定義 <code>var ErrDivByZero = errors.New("division by zero")</code> 作為 sentinel error；再定義 <code>MathError</code> struct（帶 <code>Op string</code> 欄位）實作 <code>error</code> interface，在呼叫端用 <code>errors.As</code> 取出欄位值。</li>
+        <li>寫一個示範 <code>defer + recover</code> 的函式 <code>SafeDiv</code>，呼叫一個會 panic 的內部函式，在外層把 panic 轉成 error 回傳，確認程式不崩潰。</li>
+        <li>閱讀 <code>os.Open</code> 的錯誤處理：用 <code>errors.As</code> 取出 <code>*os.PathError</code>，印出其中的 <code>Path</code> 欄位。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>errors.Is</code> 比較的是<b>值相等</b>（對 <code>errors.New</code> 建立的 sentinel 是指標相等），而 <code>errors.As</code> 比較的是<b>型別是否可賦值</b>。兩者都會遞迴展開 <code>%w</code> 包裝的錯誤鏈。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d7c1"><span class="c-text">說得出 error 是 interface，函式慣例回傳 (T, error)，並正確用 if err != nil 處理</span></li>
+      <li class="check"><input type="checkbox" data-check="d7c2"><span class="c-text">能用 fmt.Errorf + %w 包裝 error，並用 errors.Is 穿透鏈比對</span></li>
+      <li class="check"><input type="checkbox" data-check="d7c3"><span class="c-text">定義 sentinel error 與自訂 error 型別，並用 errors.As 取出特定型別</span></li>
+      <li class="check"><input type="checkbox" data-check="d7c4"><span class="c-text">說得出 panic/recover 的正確使用時機，以及為何不能當 try/except 用</span></li>
+      <li class="check"><input type="checkbox" data-check="d7c5"><span class="c-text">完成 SafeDiv 示範，panic 被 recover 轉成 error，程式正常結束</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/blog/go1.13-errors" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Working with Errors in Go 1.13</div>
+        <div class="r-desc">官方部落格，%w、errors.Is、errors.As 的設計動機與用法</div>
+      </a>
+      <a href="https://pkg.go.dev/errors" target="_blank" rel="noopener">
+        <div class="r-kind">Pkg</div>
+        <div class="r-title">pkg.go.dev/errors</div>
+        <div class="r-desc">errors 套件完整 API：New、Is、As、Unwrap</div>
+      </a>
+      <a href="https://go.dev/doc/effective_go#errors" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Effective Go · Errors</div>
+        <div class="r-desc">Go 核心團隊對 error 設計哲學的原始說明</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">staticcheck / errcheck</div>
+        <div class="r-desc">linter 工具，自動找出被忽略的 error 回傳值，建議與 gopls 一起設定進 IDE</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-06.html"><span class="dir">← 上一天</span><span class="pg-title">Day 06 · interface</span></a>
+      <a class="next" href="day-08.html"><span class="dir">下一天 →</span><span class="pg-title">Day 08 · goroutine 與 channel</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 07 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 26 · 整合測試 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-26">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 26</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-25.html">← Day 25</a>
+      <a href="day-27.html">Day 27 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 26 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">整合測試</h1>
+    <p class="lede reveal">啟動真實 handler 做端到端 API 測試——一條真實 <b>E2E</b> 勝過十個 happy-path 單元測試。用 <b>httptest.NewServer</b> 組裝真實路由、用 in-memory SQLite 當測試 DB，驗整條請求路徑真的能跑通。</p>
+    <div class="chips reveal">
+      <span class="chip star">httptest</span>
+      <span class="chip">integration</span>
+      <span class="chip">E2E</span>
+      <span class="chip">⏱ 1.5–2 hr</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>net/http/httptest</code>（<code>NewServer</code> / <code>NewRecorder</code>）對真實 handler 發 HTTP 請求，不需要真正 listen port。</li>
+      <li>用 SQLite <code>:memory:</code>（或 testcontainers）做測試 DB，執行 migration 並注入種子資料。</li>
+      <li>端到端打真實路由：建立商品 → 下單 → 驗庫存扣減 → 查詢訂單，斷言狀態碼與 JSON 回應。</li>
+      <li>保持測試隔離：每個測試用獨立 DB 實例，避免測試互相汙染。</li>
+      <li>寫測試 wiring helper 函式，重用 server 組裝邏輯，減少重複程式碼。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">FastAPI / Flask 的測試習慣幾乎能一對一對應——差別在 Go 不需要特別的 ASGI test client，標準庫就夠。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>FastAPI TestClient / Flask test_client()</code><small>發 HTTP 請求到 ASGI/WSGI app</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>httptest.NewServer(handler) + http.Client</code><small>啟動真實 server（任意 port），用標準 http.Client 打</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>override dependency（DI container / monkeypatch）</code><small>測試時替換 DB session</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>組裝測試用 server，注入測試 DB</code><small>直接把 *sql.DB 換成 :memory:，wiring 函式接受 DB 參數</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@pytest.fixture（scope="function"）</code><small>每個測試前建立 / 清空測試 DB</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>helper: openTestDB() + t.Cleanup(db.Close)</code><small>每測試獨立 :memory: 實例，cleanup 自動關閉</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>httptest：兩種模式</h3>
+      <p><code>httptest</code> 提供兩種使用方式。<b>NewRecorder</b> 適合直接呼叫 handler 函式（無路由器），速度最快；<b>NewServer</b> 會啟動一個真實的 TCP server（隨機 port），可以用標準 <code>http.Client</code> 或任何 HTTP 工具測試，更貼近真實環境。整合測試優先選 <code>NewServer</code>，可以把整個 router 一起帶進去。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">NewRecorder（直接呼叫 handler）</span></div>
+<pre><span class="k">func</span> <span class="m">TestGetProduct_Recorder</span>(t *<span class="t">testing.T</span>) {
+    h := handler.<span class="m">NewProductHandler</span>(svc)
+
+    req := httptest.<span class="m">NewRequest</span>(
+        <span class="s">"GET"</span>, <span class="s">"/products/1"</span>, <span class="k">nil</span>)
+    rec := httptest.<span class="m">NewRecorder</span>()
+
+    h.<span class="m">ServeHTTP</span>(rec, req)
+
+    <span class="k">if</span> rec.Code != http.<span class="n">StatusOK</span> {
+        t.<span class="m">Fatalf</span>(<span class="s">"got %d"</span>, rec.Code)
+    }
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">NewServer（真實 TCP，可帶 router）</span></div>
+<pre><span class="k">func</span> <span class="m">TestCreateOrder_E2E</span>(t *<span class="t">testing.T</span>) {
+    db := <span class="m">openTestDB</span>(t)
+    router := <span class="m">buildRouter</span>(db) <span class="c">// 組裝真實路由</span>
+
+    srv := httptest.<span class="m">NewServer</span>(router)
+    <span class="k">defer</span> srv.<span class="m">Close</span>()
+
+    resp, err := http.<span class="m">Post</span>(
+        srv.URL+<span class="s">"/orders"</span>,
+        <span class="s">"application/json"</span>,
+        strings.<span class="m">NewReader</span>(<span class="s">`{"product_id":1,"qty":2}`</span>),
+    )
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        t.<span class="m">Fatal</span>(err)
+    }
+    <span class="k">defer</span> resp.Body.<span class="m">Close</span>()
+
+    <span class="k">if</span> resp.StatusCode != http.<span class="n">StatusCreated</span> {
+        t.<span class="m">Fatalf</span>(<span class="s">"got %d"</span>, resp.StatusCode)
+    }
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>測試 DB：SQLite :memory: 與 testcontainers</h3>
+      <p>最輕量的方式是 SQLite <code>:memory:</code>——每個測試得到一個全新的空資料庫，測試間完全隔離，不需要清理。適合開發階段快速跑測試。若生產用 Postgres，可改用 <code>testcontainers-go</code> 啟動一個真實 Postgres 容器，確保行為完全一致。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">testhelper/db.go</span></div>
+<pre><span class="k">package</span> testhelper
+
+<span class="k">import</span> (
+    <span class="s">"database/sql"</span>
+    <span class="s">"testing"</span>
+
+    _ <span class="s">"modernc.org/sqlite"</span> <span class="c">// 純 Go，無 CGO</span>
+)
+
+<span class="c">// openTestDB 建立 in-memory SQLite，執行 migration，</span>
+<span class="c">// 並在測試結束時自動關閉（t.Cleanup）。</span>
+<span class="k">func</span> <span class="m">OpenTestDB</span>(t *<span class="t">testing.T</span>) *<span class="t">sql.DB</span> {
+    t.<span class="m">Helper</span>()
+    db, err := sql.<span class="m">Open</span>(<span class="s">"sqlite"</span>, <span class="s">":memory:"</span>)
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        t.<span class="m">Fatalf</span>(<span class="s">"open db: %v"</span>, err)
+    }
+    <span class="k">if</span> err := <span class="m">migrate</span>(db); err != <span class="k">nil</span> {
+        t.<span class="m">Fatalf</span>(<span class="s">"migrate: %v"</span>, err)
+    }
+    t.<span class="m">Cleanup</span>(<span class="k">func</span>() { db.<span class="m">Close</span>() })
+    <span class="k">return</span> db
+}
+
+<span class="k">func</span> <span class="m">migrate</span>(db *<span class="t">sql.DB</span>) <span class="t">error</span> {
+    _, err := db.<span class="m">Exec</span>(<span class="s">`
+        CREATE TABLE IF NOT EXISTS products (
+            id      INTEGER PRIMARY KEY AUTOINCREMENT,
+            name    TEXT    NOT NULL,
+            stock   INTEGER NOT NULL DEFAULT 0,
+            price   INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS orders (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_id INTEGER NOT NULL,
+            qty        INTEGER NOT NULL,
+            total      INTEGER NOT NULL
+        );`</span>)
+    <span class="k">return</span> err
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ modernc.org/sqlite vs mattn/go-sqlite3</div>
+        <p>生產專案若要在容器內保持 <code>CGO_ENABLED=0</code>，選 <code>modernc.org/sqlite</code>（純 Go 實作）。<code>mattn/go-sqlite3</code> 效能略高但需要 CGO 與 C 工具鏈。<b>測試環境兩者皆可</b>，選一種並在整個專案統一。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>端到端：真實路由 + 流程斷言</h3>
+      <p>整合測試的價值在於驗整條路徑：從 HTTP request 進來，經 middleware（auth、validate）、handler、service、repository 到 DB，再把結果序列化成 JSON 回去。每個環節都測到，缺一不可。用 <code>encoding/json</code> 解碼回應再斷言欄位，而不是比對原始字串。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">integration/order_test.go</span></div>
+<pre><span class="k">package</span> integration_test
+
+<span class="k">import</span> (
+    <span class="s">"encoding/json"</span>
+    <span class="s">"net/http"</span>
+    <span class="s">"net/http/httptest"</span>
+    <span class="s">"strings"</span>
+    <span class="s">"testing"</span>
+
+    <span class="s">"example/capstone/testhelper"</span>
+    <span class="s">"example/capstone/app"</span>
+)
+
+<span class="k">func</span> <span class="m">TestOrderFlow_E2E</span>(t *<span class="t">testing.T</span>) {
+    db := testhelper.<span class="m">OpenTestDB</span>(t)
+    router := app.<span class="m">BuildRouter</span>(db)
+    srv := httptest.<span class="m">NewServer</span>(router)
+    <span class="k">defer</span> srv.<span class="m">Close</span>()
+    client := srv.Client()
+
+    <span class="c">// 1. 建立商品（種子）</span>
+    body := strings.<span class="m">NewReader</span>(<span class="s">`{"name":"Widget","stock":10,"price":500}`</span>)
+    resp, _ := client.<span class="m">Post</span>(srv.URL+<span class="s">"/products"</span>, <span class="s">"application/json"</span>, body)
+    <span class="k">if</span> resp.StatusCode != http.<span class="n">StatusCreated</span> {
+        t.<span class="m">Fatalf</span>(<span class="s">"create product: got %d"</span>, resp.StatusCode)
+    }
+    <span class="k">var</span> product <span class="k">struct</span>{ ID <span class="t">int64</span> <span class="s">`json:"id"`</span> }
+    json.<span class="m">NewDecoder</span>(resp.Body).<span class="m">Decode</span>(&amp;product)
+    resp.Body.<span class="m">Close</span>()
+
+    <span class="c">// 2. 下單（扣 3 件）</span>
+    orderBody := strings.<span class="m">NewReader</span>(
+        <span class="s">`{"product_id":1,"qty":3}`</span>)
+    req, _ := http.<span class="m">NewRequest</span>(
+        <span class="s">"POST"</span>, srv.URL+<span class="s">"/orders"</span>, orderBody)
+    req.Header.<span class="m">Set</span>(<span class="s">"Content-Type"</span>, <span class="s">"application/json"</span>)
+    req.Header.<span class="m">Set</span>(<span class="s">"Authorization"</span>, <span class="s">"Bearer test-token"</span>)
+    resp2, _ := client.<span class="m">Do</span>(req)
+    <span class="k">if</span> resp2.StatusCode != http.<span class="n">StatusCreated</span> {
+        t.<span class="m">Fatalf</span>(<span class="s">"create order: got %d"</span>, resp2.StatusCode)
+    }
+    resp2.Body.<span class="m">Close</span>()
+
+    <span class="c">// 3. 查詢商品，驗庫存已扣減（10-3=7）</span>
+    resp3, _ := client.<span class="m">Get</span>(srv.URL + <span class="s">"/products/1"</span>)
+    <span class="k">var</span> p <span class="k">struct</span>{ Stock <span class="t">int</span> <span class="s">`json:"stock"`</span> }
+    json.<span class="m">NewDecoder</span>(resp3.Body).<span class="m">Decode</span>(&amp;p)
+    resp3.Body.<span class="m">Close</span>()
+    <span class="k">if</span> p.Stock != 7 {
+        t.<span class="m">Errorf</span>(<span class="s">"stock: got %d, want 7"</span>, p.Stock)
+    }
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>隔離：每測試乾淨 DB</h3>
+      <p>整合測試最常見的坑是<b>測試間共用狀態</b>——前一個測試插入的資料影響到後面的斷言。Go 的做法很直接：<code>:memory:</code> 每次 <code>sql.Open</code> 都是全新實例，搭配 <code>t.Cleanup</code> 自動關閉。若用真實 DB（Postgres），可改用<b>交易回滾</b>：測試開始時 <code>Begin</code>，測試結束時 <code>Rollback</code>，讓 DB 狀態還原。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">交易回滾隔離（Postgres 適用）</span></div>
+<pre><span class="k">func</span> <span class="m">newTestTx</span>(t *<span class="t">testing.T</span>, db *<span class="t">sql.DB</span>) *<span class="t">sql.Tx</span> {
+    t.<span class="m">Helper</span>()
+    tx, err := db.<span class="m">Begin</span>()
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        t.<span class="m">Fatal</span>(err)
+    }
+    t.<span class="m">Cleanup</span>(<span class="k">func</span>() {
+        <span class="k">if</span> err := tx.<span class="m">Rollback</span>(); err != <span class="k">nil</span> {
+            t.<span class="m">Logf</span>(<span class="s">"rollback: %v"</span>, err)
+        }
+    })
+    <span class="k">return</span> tx
+}
+
+<span class="c">// 每個測試拿到獨立 tx，測試結束自動 rollback。</span>
+<span class="c">// Repository 接受 *sql.Tx 即可（實作 db.QueryRowContext 等方法）。</span></pre>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 一句話心法</h3>
+        <p>整合測試的核心原則：<b>測試的邊界要和部署的邊界一致</b>——你的 API 對外是 HTTP + JSON，整合測試就從 HTTP + JSON 進入，不要繞過 router 或 middleware。單元測試驗商業邏輯，整合測試驗<b>組裝正確</b>，兩者缺一不可。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立 <code>testhelper</code> 套件，實作 <code>OpenTestDB(t)</code>：用 <code>modernc.org/sqlite</code> 開啟 <code>:memory:</code> DB，執行 migration，並在 <code>t.Cleanup</code> 關閉。</li>
+        <li>在 <code>app</code> 套件新增 <code>BuildRouter(db *sql.DB) http.Handler</code>，把完整路由與 middleware（auth、JSON error）都帶進去，讓整合測試與 <code>main.go</code> 用同一份組裝邏輯。</li>
+        <li>寫整合測試 <code>TestOrderFlow_E2E</code>：建立商品（帶種子 stock=10）→ 下單 qty=3（帶 Authorization header）→ 查詢商品，斷言 stock=7。</li>
+        <li>補測試：發送不帶 <code>Authorization</code> header 的 POST /orders，斷言回應為 <code>401 Unauthorized</code>。</li>
+        <li>確認跑 <code>go test ./integration/...</code> 全綠；確認不同測試函式間沒有共用同一個 DB 實例（每次都呼叫 <code>OpenTestDB(t)</code>）。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>httptest.NewServer</code> 回傳的 <code>srv.Client()</code> 已設好正確的 base transport，直接用它發請求比自建 <code>http.Client</code> 更簡潔。記得每個 resp.Body 都要 <code>Close()</code>，否則連線不會歸還 pool。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d26c1"><span class="c-text">能說清楚 <code>NewServer</code> 與 <code>NewRecorder</code> 的使用場景差異</span></li>
+      <li class="check"><input type="checkbox" data-check="d26c2"><span class="c-text"><code>OpenTestDB(t)</code> 用 <code>:memory:</code> 建立乾淨 DB，每個測試函式獨立實例</span></li>
+      <li class="check"><input type="checkbox" data-check="d26c3"><span class="c-text">端到端流程（建商品→下單→驗庫存扣減）測試通過，斷言狀態碼與 JSON 欄位</span></li>
+      <li class="check"><input type="checkbox" data-check="d26c4"><span class="c-text">未帶 token 的請求得到 401，且 middleware 確實阻擋（不是 service 層回傳）</span></li>
+      <li class="check"><input type="checkbox" data-check="d26c5"><span class="c-text">測試間無共用狀態，任意順序執行結果一致</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://pkg.go.dev/net/http/httptest" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">net/http/httptest</div>
+        <div class="r-desc">NewServer、NewRecorder 完整 API，包含 TLS 變體</div>
+      </a>
+      <a href="https://testcontainers.com/guides/getting-started-with-testcontainers-for-go/" target="_blank" rel="noopener">
+        <div class="r-kind">Guide</div>
+        <div class="r-title">testcontainers-go</div>
+        <div class="r-desc">啟動真實 Postgres / Redis 容器做整合測試，Go 原生 API</div>
+      </a>
+      <a href="https://go.dev/blog/subtests" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Using Subtests and Sub-benchmarks</div>
+        <div class="r-desc">官方部落格，t.Run、TestMain、並行測試的慣用法</div>
+      </a>
+      <a href="https://pkg.go.dev/modernc.org/sqlite" target="_blank" rel="noopener">
+        <div class="r-kind">Pkg</div>
+        <div class="r-title">modernc.org/sqlite</div>
+        <div class="r-desc">純 Go SQLite，CGO_ENABLED=0 可用，測試 DB 首選</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-25.html"><span class="dir">← 上一天</span><span class="pg-title">Day 25 · 單元測試（service 層）</span></a>
+      <a class="next" href="day-27.html"><span class="dir">下一天 →</span><span class="pg-title">Day 27 · 容器化</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 26 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

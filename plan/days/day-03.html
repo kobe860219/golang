@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 03 · 流程控制與函式 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-03">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 03</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-02.html">← Day 02</a>
+      <a href="day-04.html">Day 04 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 03 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Go 直覺</span>
+    </div>
+    <h1 class="day-title reveal">流程控制與函式</h1>
+    <p class="lede reveal">Go 只有一種迴圈 <b>for</b>，但<b>多回傳值</b>與 <b>defer</b> 會改變你寫程式的方式——函式能同時回傳結果與錯誤，資源清理能在宣告點就確定，不再靠 try/finally。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">for</span>
+      <span class="chip">multi-return</span>
+      <span class="chip">defer</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>寫出 <code>if</code> 的 init 子句（<code>if v, err := f(); err != nil</code>），讓暫時變數的作用域精準限縮。</li>
+      <li>用 <code>switch</code> 取代多層 if-else，理解 Go <code>switch</code> 不需要 <code>break</code>、可以多值 case、也可當無條件 switch 用。</li>
+      <li>寫出 <code>for</code> 的三種形態（三段式、條件式、無限迴圈）與 <code>for range</code>，取代 Python 的 <code>for</code> 與 <code>while</code>。</li>
+      <li>定義多回傳值函式 <code>func f() (int, error)</code>，並在呼叫端正確用 <code>if err != nil</code> 處理錯誤。</li>
+      <li>理解 <code>defer</code> 的 LIFO 執行順序與引數即時求值特性，能用它確保資源釋放。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Go 的控制流更少關鍵字，但每個都更精確。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>for x in xs:</code><small>for-in 迭代</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>for _, x := range xs { }</code><small>range 同時給 index 與 value；不需要 index 時用 _</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>while condition:</code><small>while 迴圈</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>for condition { }</code><small>Go 只有 for，條件式 for 即 while</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>return val1, val2  <span class="c"># tuple</span></code><small>多回傳靠 tuple 拆包</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>func f() (int, error)</code><small>原生多回傳，error 慣例放最後</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>try: ... finally: cleanup()</code><small>try/finally 確保清理</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>defer cleanup()</code><small>宣告在開頭，函式結束前自動執行</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>if 與 switch</h3>
+      <p>Go 的 <code>if</code> 條件<b>不加括號</b>，但大括號是強制的。最地道的寫法是在 <code>if</code> 加入 init 子句，讓暫時變數的作用域精準縮在 if 塊內，避免汙染外層。<code>switch</code> 預設每個 case 自動 break，不需寫；想要穿透要明確加 <code>fallthrough</code>。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">ifswitch.go</span></div>
+<pre><span class="c">// if 帶 init 子句：err 只活在 if 區塊內</span>
+<span class="k">if</span> n, err := strconv.<span class="m">Atoi</span>(<span class="s">"42"</span>); err != <span class="k">nil</span> {
+    fmt.<span class="m">Println</span>(<span class="s">"parse error:"</span>, err)
+} <span class="k">else</span> {
+    fmt.<span class="m">Println</span>(<span class="s">"parsed:"</span>, n)
+}
+<span class="c">// n 與 err 在這裡已超出作用域</span>
+
+<span class="c">// switch：不需 break，可多值 case</span>
+<span class="k">switch</span> day {
+<span class="k">case</span> <span class="s">"Sat"</span>, <span class="s">"Sun"</span>:
+    fmt.<span class="m">Println</span>(<span class="s">"weekend"</span>)
+<span class="k">case</span> <span class="s">"Mon"</span>:
+    fmt.<span class="m">Println</span>(<span class="s">"back to work"</span>)
+<span class="k">default</span>:
+    fmt.<span class="m">Println</span>(<span class="s">"weekday"</span>)
+}
+
+<span class="c">// 無條件 switch（取代 if-else if 鏈）</span>
+score := <span class="n">85</span>
+<span class="k">switch</span> {
+<span class="k">case</span> score &gt;= <span class="n">90</span>:
+    fmt.<span class="m">Println</span>(<span class="s">"A"</span>)
+<span class="k">case</span> score &gt;= <span class="n">80</span>:
+    fmt.<span class="m">Println</span>(<span class="s">"B"</span>)
+<span class="k">default</span>:
+    fmt.<span class="m">Println</span>(<span class="s">"C"</span>)
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>for 的三種形態</h3>
+      <p>Go 只有 <code>for</code>，沒有 <code>while</code> 或 <code>do-while</code>。三種寫法覆蓋所有迴圈需求：三段式（C 風格）、條件式（等同 while）、無限迴圈。<code>break</code> 與 <code>continue</code> 語義與 Python 相同，也支援 label 跳出巢狀迴圈。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">loops.go</span></div>
+<pre><span class="c">// 1. 三段式（C 風格）</span>
+<span class="k">for</span> i := <span class="n">0</span>; i &lt; <span class="n">5</span>; i++ {
+    fmt.<span class="m">Print</span>(i, <span class="s">" "</span>)
+}
+
+<span class="c">// 2. 條件式（等同 while）</span>
+n := <span class="n">1</span>
+<span class="k">for</span> n &lt; <span class="n">100</span> {
+    n *= <span class="n">2</span>
+}
+
+<span class="c">// 3. 無限迴圈</span>
+<span class="k">for</span> {
+    <span class="k">if</span> done {
+        <span class="k">break</span>
+    }
+}
+
+<span class="c">// for range：迭代 slice</span>
+nums := []<span class="t">int</span>{<span class="n">10</span>, <span class="n">20</span>, <span class="n">30</span>}
+<span class="k">for</span> i, v := <span class="k">range</span> nums {
+    fmt.<span class="m">Printf</span>(<span class="s">"[%d]=%d\n"</span>, i, v)
+}
+
+<span class="c">// 只需 index 或只需 value</span>
+<span class="k">for</span> i := <span class="k">range</span> nums { fmt.<span class="m">Println</span>(i) }
+<span class="k">for</span> _, v := <span class="k">range</span> nums { fmt.<span class="m">Println</span>(v) }</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>函式與多回傳值</h3>
+      <p>Go 函式<b>原生支援多回傳值</b>——不是 tuple，是真正的多個獨立值。慣例是<b>最後一個回傳值放 error</b>，呼叫端必須明確決定怎麼處理（用 <code>_</code> 丟棄是允許的，但對 error 這樣做是壞習慣）。<b>命名回傳</b>讓 <code>return</code> 不加參數也能回傳，常用在短函式或增加可讀性。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">divide.py</span></div>
+<pre><span class="k">def</span> <span class="m">divide</span>(a, b):
+    <span class="k">if</span> b == <span class="n">0</span>:
+        <span class="k">raise</span> ValueError(<span class="s">"div by zero"</span>)
+    <span class="k">return</span> a / b
+
+<span class="c"># 呼叫端 try/except</span>
+<span class="k">try</span>:
+    r = <span class="m">divide</span>(<span class="n">10</span>, <span class="n">0</span>)
+<span class="k">except</span> ValueError <span class="k">as</span> e:
+    <span class="k">print</span>(e)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">divide.go</span></div>
+<pre><span class="k">import</span> <span class="s">"errors"</span>
+
+<span class="k">func</span> <span class="m">divide</span>(a, b <span class="t">float64</span>) (<span class="t">float64</span>, <span class="t">error</span>) {
+    <span class="k">if</span> b == <span class="n">0</span> {
+        <span class="k">return</span> <span class="n">0</span>, errors.<span class="m">New</span>(<span class="s">"div by zero"</span>)
+    }
+    <span class="k">return</span> a / b, <span class="k">nil</span>
+}
+
+<span class="c">// 呼叫端 if err != nil</span>
+r, err := <span class="m">divide</span>(<span class="n">10</span>, <span class="n">0</span>)
+<span class="k">if</span> err != <span class="k">nil</span> {
+    fmt.<span class="m">Println</span>(<span class="s">"error:"</span>, err)
+    <span class="k">return</span>
+}
+fmt.<span class="m">Println</span>(<span class="s">"result:"</span>, r)</pre>
+        </div>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">named_return.go</span></div>
+<pre><span class="c">// 命名回傳：回傳值有名字，可直接賦值後裸 return</span>
+<span class="k">func</span> <span class="m">minMax</span>(nums []<span class="t">int</span>) (min, max <span class="t">int</span>) {
+    min, max = nums[<span class="n">0</span>], nums[<span class="n">0</span>]
+    <span class="k">for</span> _, n := <span class="k">range</span> nums {
+        <span class="k">if</span> n &lt; min { min = n }
+        <span class="k">if</span> n &gt; max { max = n }
+    }
+    <span class="k">return</span> <span class="c">// 裸 return，回傳 min 與 max 目前的值</span>
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>可變參數與 defer</h3>
+      <p><code>...T</code> 宣告可變參數，在函式內視為 <code>[]T</code> 的 slice。<code>defer</code> 把一個函式呼叫推入堆疊，在<b>外層函式返回前</b>以 LIFO 順序執行——重要：<b>引數在 defer 宣告時就已求值</b>，不是在執行時才求值。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">variadic_defer.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> (
+    <span class="s">"fmt"</span>
+    <span class="s">"os"</span>
+)
+
+<span class="c">// 可變參數：xs 在函式內是 []int</span>
+<span class="k">func</span> <span class="m">sum</span>(xs ...<span class="t">int</span>) <span class="t">int</span> {
+    total := <span class="n">0</span>
+    <span class="k">for</span> _, x := <span class="k">range</span> xs {
+        total += x
+    }
+    <span class="k">return</span> total
+}
+
+<span class="k">func</span> <span class="m">writeFile</span>(name <span class="t">string</span>) <span class="t">error</span> {
+    f, err := os.<span class="m">Create</span>(name)
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="k">return</span> err
+    }
+    <span class="k">defer</span> f.<span class="m">Close</span>() <span class="c">// 宣告在這裡，函式結束前自動執行</span>
+
+    _, err = fmt.<span class="m">Fprintln</span>(f, <span class="s">"hello"</span>)
+    <span class="k">return</span> err <span class="c">// 即使提前 return，Close 也會執行</span>
+}
+
+<span class="k">func</span> <span class="m">main</span>() {
+    fmt.<span class="m">Println</span>(<span class="m">sum</span>(<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>)) <span class="c">// 10</span>
+
+    <span class="c">// LIFO 示範：印出 3 2 1</span>
+    <span class="k">defer</span> fmt.<span class="m">Println</span>(<span class="s">"1"</span>)
+    <span class="k">defer</span> fmt.<span class="m">Println</span>(<span class="s">"2"</span>)
+    <span class="k">defer</span> fmt.<span class="m">Println</span>(<span class="s">"3"</span>)
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ defer 引數即時求值</div>
+        <p><code>defer fmt.Println(x)</code> 宣告時，<code>x</code> 的值就已鎖定——後續改 <code>x</code> 不影響 defer 印的值。若要用最新值，改用 <code>defer func() { fmt.Println(x) }()</code>（閉包捕獲）。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Python 的 exception 讓錯誤在呼叫鏈上隱形飛行，Go 的<b>多回傳 error 讓錯誤在每一層都可見</b>。<code>defer</code> 則讓「開啟就確保關閉」變成一行程式碼的事——這兩個設計合在一起，是 Go 讓大型系統維護性極高的主因。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>寫 <code>func divide(a, b float64) (float64, error)</code>，除數為零時回傳 <code>errors.New("division by zero")</code>；在 <code>main</code> 呼叫並用 <code>if err != nil</code> 分別處理成功與失敗路徑。</li>
+        <li>用無條件 <code>switch</code> 重寫等級判斷（90+ → "A"，80+ → "B"，70+ → "C"，否則 "F"），體會比 if-else if 鏈更清楚的閱讀感。</li>
+        <li>寫一個函式開啟檔案（用 <code>os.Create</code>），在 <code>if err != nil</code> 之後立即 <code>defer f.Close()</code>，再在函式中途故意提前 <code>return</code>，確認 <code>Close</code> 確實被執行（可加 <code>fmt.Println</code> 到 <code>Close</code> 前後驗證）。</li>
+        <li>寫可變參數函式 <code>func sum(xs ...int) int</code>，分別用 <code>sum(1, 2, 3)</code> 與展開 slice（<code>sum(nums...)</code>）呼叫它。</li>
+      </ol>
+      <div class="hint"><b>提示：</b><code>defer</code> 的 LIFO 行為可以用多個 <code>defer fmt.Println(...)</code> 觀察，執行順序與宣告順序相反——在面試中常被問到，值得親手確認。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d3c1"><span class="c-text">能寫出 <code>if v, err := f(); err != nil</code> 形式，並解釋 init 子句縮小作用域的好處</span></li>
+      <li class="check"><input type="checkbox" data-check="d3c2"><span class="c-text">能用無條件 <code>switch {}</code> 取代多層 if-else，知道不需要 <code>break</code></span></li>
+      <li class="check"><input type="checkbox" data-check="d3c3"><span class="c-text">寫出 for 三種形態，能說出 Go 沒有 while 但用 <code>for cond</code> 達到同等效果</span></li>
+      <li class="check"><input type="checkbox" data-check="d3c4"><span class="c-text">定義多回傳值函式並在呼叫端正確處理 error（不用 <code>_</code> 忽略）</span></li>
+      <li class="check"><input type="checkbox" data-check="d3c5"><span class="c-text">能說出 <code>defer</code> 的兩個關鍵特性：LIFO 執行順序 + 引數即時求值</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/doc/effective_go#control-structures" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Effective Go — Control Structures</div>
+        <div class="r-desc">官方最佳實踐，涵蓋 if/switch/for 的地道用法，包含 init 子句說明</div>
+      </a>
+      <a href="https://go.dev/tour/flowcontrol/1" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">A Tour of Go — Flow Control</div>
+        <div class="r-desc">互動練習，for/if/switch/defer 各有獨立習題，瀏覽器即可跑</div>
+      </a>
+      <a href="https://go.dev/blog/defer-panic-and-recover" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Defer, Panic, and Recover</div>
+        <div class="r-desc">Go 官方 blog 深入解析 defer 的執行模型，必讀</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">錯誤處理慣例</div>
+        <div class="r-desc">函式簽名 error 永遠放最後；呼叫端立刻 if err != nil，不要把錯誤往後延</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-02.html"><span class="dir">← 上一天</span><span class="pg-title">Day 02 · 型別、變數與基本語法</span></a>
+      <a class="next" href="day-04.html"><span class="dir">下一天 →</span><span class="pg-title">Day 04 · slice、map 與複合型別</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 03 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

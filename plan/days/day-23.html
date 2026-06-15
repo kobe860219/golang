@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 23 · 認證與授權 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-23">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 23</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-22.html">← Day 22</a>
+      <a href="day-24.html">Day 24 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 23 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">認證與授權</h1>
+    <p class="lede reveal">保護你的 endpoints——<b>JWT 簽發與驗證</b>、<b>auth middleware</b>、用 <b>context</b> 帶 user 與 claims 往後傳遞，並在 handler 層做角色檢查。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">JWT</span>
+      <span class="chip">middleware</span>
+      <span class="chip">context</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>分清<b>認證（Authentication）</b>與<b>授權（Authorization）</b>的職責邊界，並知道各自在何處實作。</li>
+      <li>用 <code>golang-jwt/jwt/v5</code> 簽發含自訂 claims 的 JWT，設定密鑰與過期時間。</li>
+      <li>寫 auth middleware 解析 <code>Authorization: Bearer &lt;token&gt;</code>，用 <code>jwt.Parse</code> 驗簽。</li>
+      <li>用 <code>r.Context()</code> 與 <code>context.WithValue</code> 把 claims 傳遞給下游 handler，型別安全地取出。</li>
+      <li>在 handler 或獨立 middleware 做角色／權限檢查，拒絕未授權請求並回 <code>403</code>。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 生態的每個慣例在 Go 都有對應，差別在於 Go 更傾向把「流程」寫成可組合的函式而非框架魔法。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>PyJWT / python-jose</code><small>簽發與驗證 JWT</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>golang-jwt/jwt/v5</code><small>純 Go 實作，支援 HS256 / RS256 等演算法</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@login_required / Depends(get_current_user)</code><small>Flask decorator 或 FastAPI dependency</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>func AuthMiddleware(next http.Handler) http.Handler</code><small>標準 middleware 函式，可疊加在任何路由上</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>request.user / g.current_user</code><small>框架全域物件帶 user</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>ctx.Value(claimsKey)</code><small>context 顯式傳遞，無隱式全域狀態</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>if user.role != "admin": abort(403)</code><small>handler 內角色檢查</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>RequireRole("admin")(next)</code><small>獨立 middleware 或 handler 開頭的明確判斷</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>認證 vs 授權 + JWT 結構</h3>
+      <p><b>認證</b>回答「你是誰」（驗身份）；<b>授權</b>回答「你能做什麼」（查權限）。兩者不同步驟，不要混在一個地方處理。JWT（JSON Web Token）由三段 Base64Url 組成：<code>header.payload.signature</code>。</p>
+      <p><b>header</b> 宣告演算法（如 <code>HS256</code>）；<b>payload</b> 存 claims（<code>sub</code>、<code>exp</code>、自訂欄位如 <code>role</code>）；<b>signature</b> 用密鑰對前兩段做 HMAC，防竄改。Go 的 claims 用 struct 宣告，編譯期型別安全。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">auth/claims.go</span></div>
+<pre><span class="k">package</span> auth
+
+<span class="k">import</span> <span class="s">"github.com/golang-jwt/jwt/v5"</span>
+
+<span class="c">// UserClaims 嵌入 RegisteredClaims（含 exp/sub 等標準欄位）</span>
+<span class="k">type</span> <span class="t">UserClaims</span> <span class="k">struct</span> {
+    jwt.<span class="t">RegisteredClaims</span>
+    UserID <span class="t">int64</span>  <span class="s">`json:"user_id"`</span>
+    Role   <span class="t">string</span> <span class="s">`json:"role"`</span>
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>簽發 JWT（登入端點）</h3>
+      <p>驗完帳密後，用 <code>jwt.NewWithClaims</code> 建立 token 並以密鑰簽名，回傳給客戶端。密鑰<b>必須</b>從環境變數載入（Day 24 會統一設定層）——絕對不要寫死在程式碼裡。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">auth/jwt.go</span></div>
+<pre><span class="k">package</span> auth
+
+<span class="k">import</span> (
+    <span class="s">"os"</span>
+    <span class="s">"time"</span>
+
+    <span class="s">"github.com/golang-jwt/jwt/v5"</span>
+)
+
+<span class="k">func</span> <span class="m">IssueToken</span>(userID <span class="t">int64</span>, role <span class="t">string</span>) (<span class="t">string</span>, <span class="t">error</span>) {
+    secret := []<span class="t">byte</span>(os.<span class="m">Getenv</span>(<span class="s">"JWT_SECRET"</span>))
+
+    claims := <span class="t">UserClaims</span>{
+        RegisteredClaims: jwt.<span class="t">RegisteredClaims</span>{
+            Subject:   <span class="s">"user"</span>,
+            ExpiresAt: jwt.<span class="m">NewNumericDate</span>(time.<span class="m">Now</span>().<span class="m">Add</span>(24 * time.<span class="n">Hour</span>)),
+            IssuedAt:  jwt.<span class="m">NewNumericDate</span>(time.<span class="m">Now</span>()),
+        },
+        UserID: userID,
+        Role:   role,
+    }
+
+    token := jwt.<span class="m">NewWithClaims</span>(jwt.<span class="n">SigningMethodHS256</span>, claims)
+    <span class="k">return</span> token.<span class="m">SignedString</span>(secret)
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">⚠ 密鑰管理</div>
+        <p>此處以 <code>os.Getenv("JWT_SECRET")</code> 示範最基本的做法。生產環境應搭配 secret manager（AWS Secrets Manager、GCP Secret Manager 等）。Day 24 會建立統一的設定層讓它更結構化。<b>請勿將密鑰 commit 到版本控制。</b></p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>Auth Middleware：驗簽 + 注入 context</h3>
+      <p>Middleware 攔截請求，從 <code>Authorization</code> header 取出 Bearer token，呼叫 <code>jwt.ParseWithClaims</code> 驗簽，成功後把 claims 放進 <code>context</code> 再往下傳。失敗就回 <code>401</code> 並中止鏈。</p>
+      <p>context key 用<b>自訂私有型別</b>當 key（避免其他套件的 key 碰撞）——這是 Go 的慣用法。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">auth/middleware.go</span></div>
+<pre><span class="k">package</span> auth
+
+<span class="k">import</span> (
+    <span class="s">"context"</span>
+    <span class="s">"net/http"</span>
+    <span class="s">"os"</span>
+    <span class="s">"strings"</span>
+
+    <span class="s">"github.com/golang-jwt/jwt/v5"</span>
+)
+
+<span class="c">// contextKey 是私有型別，防止 key 碰撞</span>
+<span class="k">type</span> <span class="t">contextKey</span> <span class="t">string</span>
+
+<span class="k">const</span> <span class="n">ClaimsKey</span> <span class="t">contextKey</span> = <span class="s">"claims"</span>
+
+<span class="k">func</span> <span class="m">AuthMiddleware</span>(next <span class="t">http.Handler</span>) <span class="t">http.Handler</span> {
+    <span class="k">return</span> http.<span class="m">HandlerFunc</span>(<span class="k">func</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+        header := r.Header.<span class="m">Get</span>(<span class="s">"Authorization"</span>)
+        <span class="k">if</span> !strings.<span class="m">HasPrefix</span>(header, <span class="s">"Bearer "</span>) {
+            http.<span class="m">Error</span>(w, <span class="s">"missing token"</span>, http.<span class="n">StatusUnauthorized</span>)
+            <span class="k">return</span>
+        }
+        raw := strings.<span class="m">TrimPrefix</span>(header, <span class="s">"Bearer "</span>)
+
+        claims := &amp;<span class="t">UserClaims</span>{}
+        _, err := jwt.<span class="m">ParseWithClaims</span>(raw, claims, <span class="k">func</span>(t *jwt.<span class="t">Token</span>) (<span class="k">any</span>, <span class="t">error</span>) {
+            <span class="k">if</span> _, ok := t.Method.(*jwt.<span class="t">SigningMethodHMAC</span>); !ok {
+                <span class="k">return</span> <span class="k">nil</span>, jwt.<span class="n">ErrSignatureInvalid</span>
+            }
+            <span class="k">return</span> []<span class="t">byte</span>(os.<span class="m">Getenv</span>(<span class="s">"JWT_SECRET"</span>)), <span class="k">nil</span>
+        })
+        <span class="k">if</span> err != <span class="k">nil</span> {
+            http.<span class="m">Error</span>(w, <span class="s">"invalid token"</span>, http.<span class="n">StatusUnauthorized</span>)
+            <span class="k">return</span>
+        }
+
+        ctx := context.<span class="m">WithValue</span>(r.<span class="m">Context</span>(), <span class="n">ClaimsKey</span>, claims)
+        next.<span class="m">ServeHTTP</span>(w, r.<span class="m">WithContext</span>(ctx))
+    })
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 驗簽演算法必須明確檢查</div>
+        <p>key 函式裡的 <code>_, ok := t.Method.(*jwt.SigningMethodHMAC)</code> 是安全要點：防止攻擊者在 header 寫入 <code>"alg":"none"</code> 繞過驗簽。<b>永遠明確斷言演算法型別。</b></p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>授權：從 context 取 claims + 角色檢查</h3>
+      <p>Handler 從 context 取出 claims 做業務判斷；或另寫 <code>RequireRole</code> middleware 統一把角色檢查提前，讓 handler 保持乾淨。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">handler 內取 claims</span></div>
+<pre><span class="k">func</span> <span class="m">GetOrderHandler</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+    claims, ok := r.<span class="m">Context</span>().<span class="m">Value</span>(auth.<span class="n">ClaimsKey</span>).(*auth.<span class="t">UserClaims</span>)
+    <span class="k">if</span> !ok {
+        http.<span class="m">Error</span>(w, <span class="s">"unauthorized"</span>, http.<span class="n">StatusUnauthorized</span>)
+        <span class="k">return</span>
+    }
+    <span class="c">// claims.UserID / claims.Role 可直接使用</span>
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">RequireRole middleware</span></div>
+<pre><span class="k">func</span> <span class="m">RequireRole</span>(role <span class="t">string</span>) <span class="k">func</span>(<span class="t">http.Handler</span>) <span class="t">http.Handler</span> {
+    <span class="k">return</span> <span class="k">func</span>(next <span class="t">http.Handler</span>) <span class="t">http.Handler</span> {
+        <span class="k">return</span> http.<span class="m">HandlerFunc</span>(<span class="k">func</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+            c, ok := r.<span class="m">Context</span>().<span class="m">Value</span>(auth.<span class="n">ClaimsKey</span>).(*auth.<span class="t">UserClaims</span>)
+            <span class="k">if</span> !ok || c.Role != role {
+                http.<span class="m">Error</span>(w, <span class="s">"forbidden"</span>, http.<span class="n">StatusForbidden</span>)
+                <span class="k">return</span>
+            }
+            next.<span class="m">ServeHTTP</span>(w, r)
+        })
+    }
+}</pre>
+        </div>
+      </div>
+      <p>路由掛載時疊加 middleware，順序清晰可讀：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">main.go（路由設定）</span></div>
+<pre>mux := http.<span class="m">NewServeMux</span>()
+
+<span class="c">// 公開端點：簽發 token</span>
+mux.<span class="m">HandleFunc</span>(<span class="s">"POST /auth/login"</span>, handler.<span class="m">LoginHandler</span>)
+
+<span class="c">// 需要認證：所有 /orders 路由</span>
+ordersHandler := auth.<span class="m">AuthMiddleware</span>(orderRouter)
+mux.<span class="m">Handle</span>(<span class="s">"/orders/"</span>, ordersHandler)
+
+<span class="c">// 需要 admin 角色：刪除商品</span>
+adminHandler := auth.<span class="m">AuthMiddleware</span>(auth.<span class="m">RequireRole</span>(<span class="s">"admin"</span>)(productAdminRouter))
+mux.<span class="m">Handle</span>(<span class="s">"/admin/"</span>, adminHandler)</pre>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 一句話心法</h3>
+        <p>Python 框架把 user 藏進全域物件（<code>request.user</code>、<code>g</code>）；Go 把它<b>顯式寫在 context</b>裡——呼叫鏈的每一層都知道資料從哪來、類型是什麼。明確即美德。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>在 capstone 專案新增 <code>auth</code> 套件，寫 <code>UserClaims</code> struct 並實作 <code>IssueToken(userID int64, role string) (string, error)</code>，密鑰從 <code>JWT_SECRET</code> env 讀取。</li>
+        <li>實作 <code>POST /auth/login</code>：接收 JSON <code>{"username":"...","password":"..."}</code>，硬編碼一組測試帳密驗證後簽發 token，用 <code>curl</code> 或 Postman 確認拿到 JWT。</li>
+        <li>寫 <code>AuthMiddleware</code>，在 key 函式明確斷言 <code>*jwt.SigningMethodHMAC</code>，把 claims 放進 context；把 <code>/orders/</code> 路由包進此 middleware，不帶 token 的請求應收到 <code>401</code>。</li>
+        <li>新增 <code>DELETE /admin/products/{id}</code>，套上 <code>RequireRole("admin")</code>；用 role=user 的 token 呼叫應收到 <code>403</code>，role=admin 的 token 才通過。</li>
+        <li>在訂單 handler 裡從 context 取出 <code>UserClaims.UserID</code>，確保建立的訂單只屬於當前使用者。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>用 <code>JWT_SECRET=supersecret go run .</code> 快速測試；正式做法是 Day 24 的 config 層。token 過期驗錯時 <code>jwt.ParseWithClaims</code> 會回 <code>jwt.ErrTokenExpired</code>，可用 <code>errors.Is</code> 細分錯誤訊息。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d23c1"><span class="c-text">能說出認證與授權的差異，並說明各自在哪一層處理</span></li>
+      <li class="check"><input type="checkbox" data-check="d23c2"><span class="c-text">用 <code>golang-jwt/jwt/v5</code> 簽發含 <code>UserID</code> 與 <code>Role</code> 的 JWT，curl 驗證成功</span></li>
+      <li class="check"><input type="checkbox" data-check="d23c3"><span class="c-text">auth middleware 能正確驗簽，且明確斷言演算法防止 alg:none 攻擊</span></li>
+      <li class="check"><input type="checkbox" data-check="d23c4"><span class="c-text">claims 透過 context 傳遞，handler 用型別斷言安全取出</span></li>
+      <li class="check"><input type="checkbox" data-check="d23c5"><span class="c-text"><code>RequireRole</code> middleware 正確回 403，admin 路由只有 admin 能進入</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://github.com/golang-jwt/jwt" target="_blank" rel="noopener">
+        <div class="r-kind">Pkg</div>
+        <div class="r-title">golang-jwt/jwt</div>
+        <div class="r-desc">Go 最主流的 JWT 函式庫，文件含完整範例</div>
+      </a>
+      <a href="https://pkg.go.dev/net/http#Request.WithContext" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">net/http · context 傳遞</div>
+        <div class="r-desc">標準庫 WithContext / Context 的官方說明</div>
+      </a>
+      <a href="https://jwt.io/introduction" target="_blank" rel="noopener">
+        <div class="r-kind">Guide</div>
+        <div class="r-title">JWT 介紹（jwt.io）</div>
+        <div class="r-desc">JWT 結構、claims 欄位意義與安全注意事項</div>
+      </a>
+      <a href="https://pkg.go.dev/context" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">context 套件</div>
+        <div class="r-desc">WithValue、Value 的完整說明與使用建議</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-22.html"><span class="dir">← 上一天</span><span class="pg-title">Day 22 · 驗證與一致的回應</span></a>
+      <a class="next" href="day-24.html"><span class="dir">下一天 →</span><span class="pg-title">Day 24 · 設定與可觀測性</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 23 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

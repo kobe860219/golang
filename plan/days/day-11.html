@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 11 · 泛型 Generics — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-11">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 11</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-10.html">← Day 10</a>
+      <a href="day-12.html">Day 12 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 11 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">泛型 Generics</h1>
+    <p class="lede reveal">Go 1.18+ 有泛型，但社群偏好<b>克制使用</b>——先學會讀，再決定何時寫。標準庫 <code>slices</code> / <code>maps</code> 已替你用好了，多數情況直接用就行。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">generics</span>
+      <span class="chip">constraints</span>
+      <span class="chip">何時用</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>寫出泛型函式，正確使用 <code>[T any]</code> 型別參數語法。</li>
+      <li>理解 constraints：<code>comparable</code>、<code>any</code>、自訂介面約束與 <code>~int|~float64</code> 寫法。</li>
+      <li>定義並使用泛型型別（如 <code>Stack[T any]</code>）。</li>
+      <li>判斷何時應用泛型、何時用 <code>interface</code> 就已足夠。</li>
+      <li>善用標準庫 <code>slices</code> / <code>maps</code> 套件，避免重複造輪子。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的泛型機制分散在 TypeVar、Generic、Protocol 多個地方；Go 把它們統一進型別參數方括號。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>TypeVar / Generic[T]</code><small>用 typing 模組參數化型別</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>func F[T any](...)</code><small>型別參數放在函式名後的方括號</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>Protocol（結構型別約束）</code><small>定義物件需具備哪些方法</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>interface 作為 constraint</code><small>介面同時當型別約束，限制 T 必須實作</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>duck typing（執行期動態）</code><small>不需宣告，執行期才檢查</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>interface（多數仍用它）</code><small>靜態型別，泛型用於容器 / 演算法場景</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>list[T] / dict[K, V]（3.9+）</code><small>內建容器支援泛型標注</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>type Stack[T any] struct{...}</code><small>自訂泛型型別，方括號緊接型別名</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>泛型函式：型別參數語法</h3>
+      <p>型別參數寫在函式名後的方括號 <code>[T any]</code>，<code>any</code> 是最寬鬆的 constraint（等同 <code>interface{}</code>）。呼叫時 Go 通常能自動推導型別，不需手動指定。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">generic.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="c">// Map 將 []T 的每個元素套用 f，回傳 []U</span>
+<span class="k">func</span> <span class="m">Map</span>[<span class="t">T</span>, <span class="t">U</span> <span class="t">any</span>](xs []<span class="t">T</span>, f <span class="k">func</span>(<span class="t">T</span>) <span class="t">U</span>) []<span class="t">U</span> {
+    result := <span class="k">make</span>([]<span class="t">U</span>, <span class="k">len</span>(xs))
+    <span class="k">for</span> i, v := <span class="k">range</span> xs {
+        result[i] = f(v)
+    }
+    <span class="k">return</span> result
+}
+
+<span class="k">func</span> <span class="m">main</span>() {
+    nums := []<span class="t">int</span>{<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>}
+    <span class="c">// 型別推導：Go 自動推出 T=int, U=string</span>
+    strs := <span class="m">Map</span>(nums, <span class="k">func</span>(n <span class="t">int</span>) <span class="t">string</span> {
+        <span class="k">return</span> fmt.<span class="m">Sprintf</span>(<span class="s">"%d"</span>, n)
+    })
+    _ = strs
+}</pre>
+      </div>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">generic.py</span></div>
+<pre><span class="k">from</span> typing <span class="k">import</span> TypeVar, Callable
+<span class="t">T</span> = TypeVar(<span class="s">"T"</span>)
+<span class="t">U</span> = TypeVar(<span class="s">"U"</span>)
+
+<span class="k">def</span> <span class="m">map_fn</span>(
+    xs: list[<span class="t">T</span>],
+    f: Callable[[<span class="t">T</span>], <span class="t">U</span>]
+) -&gt; list[<span class="t">U</span>]:
+    <span class="k">return</span> [f(x) <span class="k">for</span> x <span class="k">in</span> xs]</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">generic.go</span></div>
+<pre><span class="k">func</span> <span class="m">Map</span>[<span class="t">T</span>, <span class="t">U</span> <span class="t">any</span>](
+    xs []<span class="t">T</span>,
+    f <span class="k">func</span>(<span class="t">T</span>) <span class="t">U</span>,
+) []<span class="t">U</span> {
+    result := <span class="k">make</span>([]<span class="t">U</span>, <span class="k">len</span>(xs))
+    <span class="k">for</span> i, v := <span class="k">range</span> xs {
+        result[i] = f(v)
+    }
+    <span class="k">return</span> result
+}</pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>Constraints：限制型別參數的邊界</h3>
+      <p><code>comparable</code> 是內建 constraint，代表 T 可用 <code>==</code> 比較（map key 需要它）。<code>any</code> 最寬鬆但什麼操作都做不了。自訂 constraint 用介面語法，<b>波浪號 <code>~</code></b> 表示包含所有底層型別為該型別的衍生型別。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">constraints.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="c">// 自訂 constraint：底層型別為 int 或 float64 的都符合</span>
+<span class="k">type</span> <span class="t">Number</span> <span class="k">interface</span> {
+    ~<span class="t">int</span> | ~<span class="t">float64</span>
+}
+
+<span class="k">func</span> <span class="m">Sum</span>[<span class="t">T</span> <span class="t">Number</span>](xs []<span class="t">T</span>) <span class="t">T</span> {
+    <span class="k">var</span> total <span class="t">T</span>
+    <span class="k">for</span> _, v := <span class="k">range</span> xs {
+        total += v
+    }
+    <span class="k">return</span> total
+}
+
+<span class="c">// comparable：可用 == 比較，適合當 map key</span>
+<span class="k">func</span> <span class="m">Contains</span>[<span class="t">T</span> <span class="t">comparable</span>](xs []<span class="t">T</span>, target <span class="t">T</span>) <span class="t">bool</span> {
+    <span class="k">for</span> _, v := <span class="k">range</span> xs {
+        <span class="k">if</span> v == target {
+            <span class="k">return</span> <span class="k">true</span>
+        }
+    }
+    <span class="k">return</span> <span class="k">false</span>
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ golang.org/x/exp/constraints</div>
+        <p><code>constraints.Ordered</code>（支援 &lt; &gt; 比較）、<code>constraints.Integer</code>、<code>constraints.Float</code> 等常用 constraint 在 <code>golang.org/x/exp/constraints</code> 套件。Go 1.21 起 <code>cmp.Ordered</code> 也已進入標準庫。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>泛型型別：參數化 struct</h3>
+      <p>型別參數也可以加在 <code>type</code> 宣告上，讓整個 struct 或 type alias 泛化。方法定義時要在接收器也帶上型別參數。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">stack.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">type</span> <span class="t">Stack</span>[<span class="t">T</span> <span class="t">any</span>] <span class="k">struct</span> {
+    items []<span class="t">T</span>
+}
+
+<span class="k">func</span> (s *<span class="t">Stack</span>[<span class="t">T</span>]) <span class="m">Push</span>(v <span class="t">T</span>) {
+    s.items = <span class="k">append</span>(s.items, v)
+}
+
+<span class="k">func</span> (s *<span class="t">Stack</span>[<span class="t">T</span>]) <span class="m">Pop</span>() (<span class="t">T</span>, <span class="t">bool</span>) {
+    <span class="k">if</span> <span class="k">len</span>(s.items) == <span class="n">0</span> {
+        <span class="k">var</span> zero <span class="t">T</span>
+        <span class="k">return</span> zero, <span class="k">false</span>
+    }
+    n := <span class="k">len</span>(s.items) - <span class="n">1</span>
+    v := s.items[n]
+    s.items = s.items[:n]
+    <span class="k">return</span> v, <span class="k">true</span>
+}
+
+<span class="k">func</span> <span class="m">main</span>() {
+    s := &amp;<span class="t">Stack</span>[<span class="t">string</span>]{}
+    s.<span class="m">Push</span>(<span class="s">"hello"</span>)
+    s.<span class="m">Push</span>(<span class="s">"world"</span>)
+    v, ok := s.<span class="m">Pop</span>() <span class="c">// v = "world", ok = true</span>
+    _, _ = v, ok
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>何時用泛型、何時 interface 就夠</h3>
+      <p>泛型的核心價值是<b>讓容器與演算法保留型別資訊</b>，避免 <code>interface{}</code> 導致的型別遺失與執行期斷言。但大多數業務邏輯用 <code>interface</code> 已足夠，不需要強行泛化。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">when_generic.go</span></div>
+<pre><span class="c">// ✓ 適合泛型：容器、通用演算法</span>
+<span class="k">func</span> <span class="m">Filter</span>[<span class="t">T</span> <span class="t">any</span>](xs []<span class="t">T</span>, pred <span class="k">func</span>(<span class="t">T</span>) <span class="t">bool</span>) []<span class="t">T</span> { ... }
+
+<span class="c">// ✓ 適合泛型：需要 == 比較且保留型別</span>
+<span class="k">func</span> <span class="m">Max</span>[<span class="t">T</span> cmp.<span class="t">Ordered</span>](a, b <span class="t">T</span>) <span class="t">T</span> { ... }
+
+<span class="c">// ✗ 不需泛型：業務邏輯用 interface 即可</span>
+<span class="k">type</span> <span class="t">Writer</span> <span class="k">interface</span> {
+    <span class="m">Write</span>(p []<span class="t">byte</span>) (<span class="t">int</span>, <span class="t">error</span>)
+}
+<span class="k">func</span> <span class="m">Save</span>(w <span class="t">Writer</span>, data []<span class="t">byte</span>) <span class="t">error</span> { ... }</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 先用標準庫，再考慮自己寫</div>
+        <p>Go 1.21 的 <code>slices.Sort</code>、<code>slices.Contains</code>、<code>maps.Keys</code> 等函式已用泛型實作。<b>優先用它們</b>，只在它們無法覆蓋的場景才自己寫泛型函式。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Go 泛型的設計原則是<b>克制</b>：不是每個函式都值得泛化，interface 能解決的就用 interface。標準庫已用泛型幫你備好了常用工具——先用、再學、最後再寫。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>實作泛型 <code>Map[T, U any]</code> 與 <code>Filter[T any]</code>，對 <code>[]int</code> 和 <code>[]string</code> 各測試一次。</li>
+        <li>用 <code>cmp.Ordered</code>（或自訂 <code>Number</code> constraint）寫 <code>Max[T]</code>，傳入整數與浮點數各一次。</li>
+        <li>實作 <code>Stack[T any]</code>，依序 Push 幾個字串，再 Pop 並印出，驗證 LIFO 順序。</li>
+        <li>把任務 1 的 <code>Filter</code> 改用 <code>slices.DeleteFunc</code>（標準庫）重寫，比較兩者簡潔程度。</li>
+        <li>用 <code>slices.Sort</code>、<code>slices.Contains</code>、<code>maps.Keys</code> 各寫一個小範例，確認不需要自行實作。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>泛型函式若無法推導型別，可手動指定：<code>Map[int, string](...)</code>。遇到 <code>undefined: constraints</code> 錯誤時，改用 <code>cmp.Ordered</code>（標準庫）或 <code>go get golang.org/x/exp</code>。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d11c1"><span class="c-text">能寫出 <code>[T any]</code> 語法的泛型函式並成功編譯</span></li>
+      <li class="check"><input type="checkbox" data-check="d11c2"><span class="c-text">說得出 <code>comparable</code>、<code>any</code>、<code>~int</code> 波浪號各自的意義</span></li>
+      <li class="check"><input type="checkbox" data-check="d11c3"><span class="c-text">能定義並使用 <code>Stack[T any]</code> 泛型型別</span></li>
+      <li class="check"><input type="checkbox" data-check="d11c4"><span class="c-text">知道何時用泛型、何時 interface 已足夠（能舉例）</span></li>
+      <li class="check"><input type="checkbox" data-check="d11c5"><span class="c-text">用過 <code>slices.Sort</code> / <code>slices.Contains</code> 標準庫泛型函式</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/blog/intro-generics" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">An Introduction to Generics</div>
+        <div class="r-desc">官方部落格，Go 核心團隊親寫，設計思路清楚</div>
+      </a>
+      <a href="https://go.dev/tour/generics/1" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">A Tour of Go · Generics</div>
+        <div class="r-desc">瀏覽器互動練習，從型別參數到 constraints 循序漸進</div>
+      </a>
+      <a href="https://pkg.go.dev/slices" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">slices 套件</div>
+        <div class="r-desc">Go 1.21 新增，Sort / Contains / IndexFunc 等皆用泛型實作</div>
+      </a>
+      <a href="https://pkg.go.dev/maps" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">maps 套件</div>
+        <div class="r-desc">Keys / Values / Clone / Equal，map 常用操作的泛型版本</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-10.html"><span class="dir">← 上一天</span><span class="pg-title">Day 10 · 套件、模組與專案結構</span></a>
+      <a class="next" href="day-12.html"><span class="dir">下一天 →</span><span class="pg-title">Day 12 · 標準庫巡禮與 JSON</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 11 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

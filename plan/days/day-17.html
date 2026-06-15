@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 17 · 依賴組裝與設定 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-17">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 17</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-16.html">← Day 16</a>
+      <a href="day-18.html">Day 18 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 17 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">依賴組裝與設定</h1>
+    <p class="lede reveal">Go 沒有 DI 容器，也不需要——用 <b>struct + interface</b> 在 <b>main()</b> 明確組裝依賴，反而更好讀好測。每一條依賴路徑都在原始碼裡看得到，沒有反射魔法，沒有隱藏的初始化順序。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">wiring</span>
+      <span class="chip">no-DI</span>
+      <span class="chip">config</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用建構式注入（<code>New</code> 函式接受 <code>interface</code> 相依）設計 repository、service、handler。</li>
+      <li>在 <code>main()</code> 明確由下而上 wire 所有依賴，不依賴全域變數。</li>
+      <li>面向 <code>interface</code> 撰寫程式，讓單元測試可以傳入 mock 而不碰真實資料庫。</li>
+      <li>用 <code>os.Getenv</code> / <code>flag</code> 套件載入設定到 config struct，遵循 12-factor 原則。</li>
+      <li>識別並消除全域狀態，將它改成顯式傳遞。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python / Spring / C#</span><code>DI 容器（Injector、Spring、.NET DI）</code><small>框架在執行期用反射自動解析並注入相依</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>main() 手動組裝</code><small>編譯期可見、無反射魔法、依賴路徑一覽無遺</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>settings.py / pydantic BaseSettings</code><small>環境變數 + 型別轉換，常用全域物件</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>config struct + os.Getenv / flag</code><small>顯式傳遞，無全域；標準庫足夠用</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>module-level 全域（db = create_engine(...)）</code><small>import 時初始化，測試難以替換</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>顯式傳遞（func NewRepo(db *sql.DB) *Repo）</code><small>測試時傳入測試用 db 或 mock，完全可控</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>依賴注入 Go 版：interface + New 函式</h3>
+      <p>Go 的 DI 完全靠語言本身：定義 <code>interface</code>，讓 service 持有 interface 欄位，而不是持有具體型別。<code>New</code> 函式負責接收相依並回傳指標。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">service.py</span></div>
+<pre><span class="c"># Python：直接依賴具體類別</span>
+<span class="k">class</span> <span class="t">OrderService</span>:
+    <span class="k">def</span> <span class="m">__init__</span>(<span class="n">self</span>):
+        <span class="c"># 具體實作，測試難以替換</span>
+        <span class="n">self</span>.repo = <span class="t">OrderRepo</span>()</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">service.go</span></div>
+<pre><span class="c">// Go：依賴 interface，測試傳 mock</span>
+<span class="k">type</span> <span class="t">OrderRepo</span> <span class="k">interface</span> {
+    <span class="m">Create</span>(ctx <span class="t">context.Context</span>, o <span class="t">Order</span>) (<span class="t">int64</span>, <span class="k">error</span>)
+    <span class="m">GetByID</span>(ctx <span class="t">context.Context</span>, id <span class="t">int64</span>) (<span class="t">Order</span>, <span class="k">error</span>)
+}
+
+<span class="k">type</span> <span class="t">OrderService</span> <span class="k">struct</span> {
+    repo <span class="t">OrderRepo</span>
+}
+
+<span class="k">func</span> <span class="m">NewOrderService</span>(repo <span class="t">OrderRepo</span>) *<span class="t">OrderService</span> {
+    <span class="k">return</span> &amp;<span class="t">OrderService</span>{repo: repo}
+}</pre>
+        </div>
+      </div>
+      <p>handler 同理：持有 <code>*OrderService</code>，透過 <code>NewOrderHandler(svc *OrderService)</code> 注入。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>在 main() 由下而上組裝</h3>
+      <p><code>main()</code> 是唯一知道所有具體型別的地方。由底層（db）往上建，每一層拿到自己需要的相依就夠了。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">main.go</span></div>
+<pre><span class="k">func</span> <span class="m">main</span>() {
+    cfg := <span class="m">loadConfig</span>()           <span class="c">// 01 設定</span>
+
+    db, err := <span class="m">openDB</span>(cfg.DSN)    <span class="c">// 02 資料庫連線</span>
+    <span class="k">if</span> err != <span class="k">nil</span> {
+        <span class="n">log</span>.<span class="m">Fatalf</span>(<span class="s">"db: %v"</span>, err)
+    }
+    <span class="k">defer</span> db.<span class="m">Close</span>()
+
+    repo   := <span class="m">NewSQLOrderRepo</span>(db)          <span class="c">// 03 repository（具體實作）</span>
+    svc    := <span class="m">NewOrderService</span>(repo)         <span class="c">// 04 service 吃 interface</span>
+    handler := <span class="m">NewOrderHandler</span>(svc)         <span class="c">// 05 handler 吃 service</span>
+
+    mux := <span class="m">setupRoutes</span>(handler)             <span class="c">// 06 路由</span>
+    <span class="n">log</span>.<span class="m">Fatal</span>(http.<span class="m">ListenAndServe</span>(cfg.Addr, mux))
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 依賴圖一眼看完</div>
+        <p>整個應用程式的依賴關係就在這 10 行裡。沒有掃描 annotation、沒有 container.Resolve()、出了問題直接看 main 就找到根源。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>設定：os.Getenv + flag + config struct</h3>
+      <p>Go 慣例是把所有設定值收進一個 <code>Config</code> struct，在 <code>main()</code> 最頂端解析一次，往下傳遞。<b>secrets 絕對不寫死在程式碼裡。</b></p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">config.go</span></div>
+<pre><span class="k">type</span> <span class="t">Config</span> <span class="k">struct</span> {
+    Addr string
+    DSN  string
+}
+
+<span class="k">func</span> <span class="m">loadConfig</span>() <span class="t">Config</span> {
+    <span class="c">// flag 解析命令列參數；os.Getenv 讀環境變數</span>
+    addr := flag.<span class="m">String</span>(<span class="s">"addr"</span>, <span class="s">":8080"</span>, <span class="s">"HTTP listen address"</span>)
+    flag.<span class="m">Parse</span>()
+
+    dsn := <span class="n">os</span>.<span class="m">Getenv</span>(<span class="s">"DATABASE_URL"</span>)
+    <span class="k">if</span> dsn == <span class="s">""</span> {
+        <span class="n">log</span>.<span class="m">Fatal</span>(<span class="s">"DATABASE_URL is required"</span>)
+    }
+
+    <span class="k">return</span> <span class="t">Config</span>{Addr: *addr, DSN: dsn}
+}</pre>
+      </div>
+      <p>12-factor 原則：環境決定行為（dev / staging / prod），程式碼本身不含環境差異。<code>flag</code> 套件讓同一個二進位可用 <code>-addr :9090</code> 覆蓋預設值，方便 CLI 使用。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>為何不用 DI 容器</h3>
+      <p>Go 社群刻意不引入反射式 DI 容器，原因很實際：</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">— 對比摘要 —</span></div>
+<pre><span class="c">// 容器式 DI（Go 裡你通常不會這樣做）</span>
+<span class="c">// container.Register(&amp;OrderRepo{})   // 執行期掃描，反射魔法</span>
+<span class="c">// svc := container.Resolve("OrderService") // 型別在哪？編譯器不知道</span>
+
+<span class="c">// Go 慣用：明確手動組裝</span>
+repo := <span class="m">NewSQLOrderRepo</span>(db)    <span class="c">// 型別明確，IDE 可跳轉</span>
+svc  := <span class="m">NewOrderService</span>(repo)  <span class="c">// 依賴可追蹤，測試可換 mock</span></pre>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 一句話心法</h3>
+        <p>Go 的 DI 哲學是：<b>讓編譯器幫你檢查，不要讓容器在執行期猜</b>。main() 就是你的 wiring diagram，清楚到不需要額外文件。</p>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>定義 <code>OrderRepo</code> interface（含 <code>Create</code> 與 <code>GetByID</code> 方法），再寫 <code>SQLOrderRepo</code> struct 實作它，<code>NewSQLOrderRepo(db *sql.DB)</code> 建構。</li>
+        <li>寫 <code>OrderService</code> struct 持有 <code>OrderRepo</code> interface 欄位，<code>NewOrderService(repo OrderRepo)</code> 建構，實作一個 <code>PlaceOrder</code> 方法。</li>
+        <li>在 <code>main()</code> 按 db → repo → service → handler 順序組裝，確認編譯通過且沒有全域變數。</li>
+        <li>用 <code>os.Getenv("DATABASE_URL")</code> 與 <code>flag</code> 套件實作 <code>loadConfig()</code>，不設定環境變數時讓程式直接 <code>log.Fatal</code> 並給出明確錯誤訊息。</li>
+        <li>寫一個 <code>MockOrderRepo</code> struct 實作 <code>OrderRepo</code> interface，在測試函式中傳入，確認 <code>OrderService</code> 的單元測試不需要資料庫。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>若編譯器回報 <code>does not implement</code>，表示 interface 的方法簽名（含 context 與 error 回傳）和 struct 方法不完全一致——逐字對比簽名即可定位問題。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d17c1"><span class="c-text">能說出 Go 為何不用 DI 容器，以及「明確組裝」的好處</span></li>
+      <li class="check"><input type="checkbox" data-check="d17c2"><span class="c-text">用 New 函式 + interface 實作了 repo → service → handler 三層</span></li>
+      <li class="check"><input type="checkbox" data-check="d17c3"><span class="c-text">在 main() 完成依賴組裝，沒有任何 package-level 全域變數</span></li>
+      <li class="check"><input type="checkbox" data-check="d17c4"><span class="c-text">loadConfig() 正確讀取環境變數與 flag，缺少必要值時程式終止並報錯</span></li>
+      <li class="check"><input type="checkbox" data-check="d17c5"><span class="c-text">寫了一個 MockOrderRepo 並讓 OrderService 的單元測試不需要真實資料庫</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/doc/faq#interfaces_and_types" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Go FAQ · Interfaces</div>
+        <div class="r-desc">官方說明 interface 滿足的隱式規則，理解為何不需要 implements 關鍵字</div>
+      </a>
+      <a href="https://pkg.go.dev/flag" target="_blank" rel="noopener">
+        <div class="r-kind">Pkg</div>
+        <div class="r-title">flag 套件</div>
+        <div class="r-desc">標準庫命令列參數解析，搭配 os.Getenv 實作完整設定層</div>
+      </a>
+      <a href="https://12factor.net/config" target="_blank" rel="noopener">
+        <div class="r-kind">Article</div>
+        <div class="r-title">12-Factor App · Config</div>
+        <div class="r-desc">環境決定設定的經典原則，說明為何不把 DSN 寫死</div>
+      </a>
+      <a href="https://grafana.com/blog/2024/02/09/how-i-write-http-services-in-go-after-13-years/" target="_blank" rel="noopener">
+        <div class="r-kind">Article</div>
+        <div class="r-title">How I write HTTP services in Go (Mat Ryer)</div>
+        <div class="r-desc">業界慣用的 wiring 模式，包含 main 組裝與測試技巧</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-16.html"><span class="dir">← 上一天</span><span class="pg-title">Day 16 · 路由與輸入處理</span></a>
+      <a class="next" href="day-18.html"><span class="dir">下一天 →</span><span class="pg-title">Day 18 · 資料庫（一）· database/sql</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 17 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

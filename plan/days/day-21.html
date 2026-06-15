@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 21 · 專案核心 endpoints — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-21">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 3 · Web 後端</span>
+      <span class="sep">/</span>
+      <b>Day 21</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-20.html">← Day 20</a>
+      <a href="day-22.html">Day 22 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 21 / 30</span>
+      <span class="week-pill">Week 3 · 你的主場</span>
+    </div>
+    <h1 class="day-title reveal">專案核心 endpoints</h1>
+    <p class="lede reveal">把 capstone 核心做出來——<b>Product / Inventory / Order</b> 三聚合，建立訂單時用<b>資料庫交易</b>扣庫存，庫存不足即時回 409，列表支援分頁與過濾。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">REST</span>
+      <span class="chip">pagination</span>
+      <span class="chip">filtering</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>設計三聚合的 domain struct 與對應資料表（<code>products</code>、<code>inventory</code>、<code>orders</code>、<code>order_items</code>）。</li>
+      <li>實作 <code>POST /orders</code>：在 service 層開交易，依序檢查庫存、建單、扣庫存，任何失敗即 rollback。</li>
+      <li>庫存不足時回 <code>409 Conflict</code>；找不到商品時回 <code>404 Not Found</code>；成功建單回 <code>201 Created</code> 含 <code>Location</code> header。</li>
+      <li>實作 <code>GET /products</code>：支援 <code>?page</code>、<code>?limit</code>、<code>?name</code>、<code>?category</code>、<code>?min_price</code>、<code>?max_price</code>，回傳含 <code>total</code> 的分頁 DTO。</li>
+      <li>用 <code>curl</code> 或 Postman 手動驗證：成功建單、庫存不足 409、查無商品 404、分頁查詢。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">今天整合前面所學</h2>
+    <div class="note reveal">
+      <div class="n">ⓘ 今天偏實作，無語法對照表</div>
+      <p>今天的重點是<b>把前面學的整合成真功能</b>：Day 15–16 的 <code>net/http</code> 路由與輸入解析、Day 18–19 的 <code>database/sql</code> 查詢與交易、Day 20 的 handler → service → repository 分層，今天全部用上。沒有新語法，只有把各塊拼起來的工程判斷。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>領域模型與資料表設計</h3>
+      <p><b>Product</b> 代表商品目錄；<b>Inventory</b> 記錄每個商品的庫存量（與 Product 1:1）；<b>Order</b> 是訂單主表，<b>OrderItem</b> 是明細行（Order:OrderItem = 1:N）。domain struct 不含 DB tag，只放業務欄位；DB mapping 由 store 層負責。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">internal/domain/models.go</span></div>
+<pre><span class="k">package</span> domain
+
+<span class="k">import</span> <span class="s">"time"</span>
+
+<span class="k">type</span> <span class="t">Product</span> <span class="k">struct</span> {
+    ID        <span class="t">int64</span>
+    Name      <span class="t">string</span>
+    Category  <span class="t">string</span>
+    Price     <span class="t">float64</span>
+    CreatedAt <span class="t">time.Time</span>
+}
+
+<span class="k">type</span> <span class="t">Inventory</span> <span class="k">struct</span> {
+    ProductID <span class="t">int64</span>
+    Quantity  <span class="t">int</span>
+    UpdatedAt <span class="t">time.Time</span>
+}
+
+<span class="k">type</span> <span class="t">Order</span> <span class="k">struct</span> {
+    ID        <span class="t">int64</span>
+    Status    <span class="t">string</span>    <span class="c">// "pending" | "confirmed" | "cancelled"</span>
+    Items     []<span class="t">OrderItem</span>
+    CreatedAt <span class="t">time.Time</span>
+}
+
+<span class="k">type</span> <span class="t">OrderItem</span> <span class="k">struct</span> {
+    ProductID <span class="t">int64</span>
+    Quantity  <span class="t">int</span>
+    UnitPrice <span class="t">float64</span>
+}
+
+<span class="k">type</span> <span class="t">ProductFilter</span> <span class="k">struct</span> {
+    Name     <span class="t">string</span>
+    Category <span class="t">string</span>
+    MinPrice <span class="t">float64</span>
+    MaxPrice <span class="t">float64</span>
+    Page     <span class="t">int</span>
+    Limit    <span class="t">int</span>
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">sql</span><span class="file">schema.sql（SQLite）</span></div>
+<pre>CREATE TABLE products (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT    NOT NULL,
+    category   TEXT    NOT NULL DEFAULT '',
+    price      REAL    NOT NULL CHECK(price &gt;= 0),
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE inventory (
+    product_id INTEGER PRIMARY KEY REFERENCES products(id),
+    quantity   INTEGER NOT NULL DEFAULT 0 CHECK(quantity &gt;= 0),
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE orders (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    status     TEXT    NOT NULL DEFAULT 'pending',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE order_items (
+    order_id   INTEGER NOT NULL REFERENCES orders(id),
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    quantity   INTEGER NOT NULL CHECK(quantity &gt; 0),
+    unit_price REAL    NOT NULL,
+    PRIMARY KEY (order_id, product_id)
+);</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>建立訂單：交易扣庫存</h3>
+      <p>建立訂單是最需要交易的場景：<b>檢查庫存 → 建訂單主表 → 插入明細 → 扣庫存</b>，這四步必須全部成功，或全部不做。任何一步失敗就 <code>tx.Rollback()</code>。庫存不足屬於業務邏輯，在 service 層偵測並回傳自訂 error，由 handler 映射到 409。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">internal/service/order.go</span></div>
+<pre><span class="k">package</span> service
+
+<span class="k">import</span> (
+    <span class="s">"context"</span>
+    <span class="s">"errors"</span>
+    <span class="s">"fmt"</span>
+
+    <span class="s">"example/order-api/internal/domain"</span>
+)
+
+<span class="c">// ErrInsufficientStock：業務錯誤，對應 HTTP 409</span>
+<span class="k">var</span> <span class="n">ErrInsufficientStock</span> = errors.<span class="m">New</span>(<span class="s">"insufficient stock"</span>)
+
+<span class="k">type</span> <span class="t">OrderStore</span> <span class="k">interface</span> {
+    <span class="m">CreateTx</span>(ctx <span class="t">context.Context</span>, order <span class="t">domain.Order</span>) (<span class="t">domain.Order</span>, <span class="t">error</span>)
+    <span class="m">GetInventory</span>(ctx <span class="t">context.Context</span>, productID <span class="t">int64</span>) (<span class="t">domain.Inventory</span>, <span class="t">error</span>)
+}
+
+<span class="k">type</span> <span class="t">OrderService</span> <span class="k">struct</span> {
+    orders   <span class="t">OrderStore</span>
+    products <span class="t">ProductStore</span>
+}
+
+<span class="k">func</span> (s *<span class="t">OrderService</span>) <span class="m">Create</span>(ctx <span class="t">context.Context</span>, req <span class="t">domain.Order</span>) (<span class="t">domain.Order</span>, <span class="t">error</span>) {
+    <span class="c">// 1. 逐行確認商品存在且庫存充足</span>
+    <span class="k">for</span> _, item := <span class="k">range</span> req.Items {
+        inv, <span class="n">err</span> := s.orders.<span class="m">GetInventory</span>(ctx, item.ProductID)
+        <span class="k">if</span> <span class="n">err</span> != <span class="k">nil</span> {
+            <span class="k">return</span> <span class="t">domain.Order</span>{}, fmt.<span class="m">Errorf</span>(<span class="s">"get inventory: %w"</span>, <span class="n">err</span>)
+        }
+        <span class="k">if</span> inv.Quantity &lt; item.Quantity {
+            <span class="k">return</span> <span class="t">domain.Order</span>{}, fmt.<span class="m">Errorf</span>(<span class="s">"product %d: %w"</span>, item.ProductID, <span class="n">ErrInsufficientStock</span>)
+        }
+    }
+
+    <span class="c">// 2. 開交易：建單 + 扣庫存（store 負責 tx 細節）</span>
+    created, <span class="n">err</span> := s.orders.<span class="m">CreateTx</span>(ctx, req)
+    <span class="k">if</span> <span class="n">err</span> != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="t">domain.Order</span>{}, fmt.<span class="m">Errorf</span>(<span class="s">"create order tx: %w"</span>, <span class="n">err</span>)
+    }
+    <span class="k">return</span> created, <span class="k">nil</span>
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">internal/store/order.go（交易實作）</span></div>
+<pre><span class="k">func</span> (s *<span class="t">SQLiteOrderStore</span>) <span class="m">CreateTx</span>(ctx <span class="t">context.Context</span>, order <span class="t">domain.Order</span>) (<span class="t">domain.Order</span>, <span class="t">error</span>) {
+    tx, <span class="n">err</span> := s.db.<span class="m">BeginTx</span>(ctx, <span class="k">nil</span>)
+    <span class="k">if</span> <span class="n">err</span> != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="t">domain.Order</span>{}, <span class="n">err</span>
+    }
+    <span class="k">defer</span> tx.<span class="m">Rollback</span>() <span class="c">// 若 Commit 成功，Rollback 為 no-op</span>
+
+    <span class="c">// 插入訂單主表</span>
+    res, <span class="n">err</span> := tx.<span class="m">ExecContext</span>(ctx,
+        <span class="s">`INSERT INTO orders (status) VALUES (?)`</span>, <span class="s">"pending"</span>)
+    <span class="k">if</span> <span class="n">err</span> != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="t">domain.Order</span>{}, <span class="n">err</span>
+    }
+    orderID, _ := res.<span class="m">LastInsertId</span>()
+
+    <span class="c">// 插入明細 + 扣庫存</span>
+    <span class="k">for</span> _, item := <span class="k">range</span> order.Items {
+        _, <span class="n">err</span> = tx.<span class="m">ExecContext</span>(ctx,
+            <span class="s">`INSERT INTO order_items (order_id, product_id, quantity, unit_price)
+             VALUES (?, ?, ?, ?)`</span>,
+            orderID, item.ProductID, item.Quantity, item.UnitPrice)
+        <span class="k">if</span> <span class="n">err</span> != <span class="k">nil</span> {
+            <span class="k">return</span> <span class="t">domain.Order</span>{}, <span class="n">err</span>
+        }
+        _, <span class="n">err</span> = tx.<span class="m">ExecContext</span>(ctx,
+            <span class="s">`UPDATE inventory SET quantity = quantity - ?, updated_at = CURRENT_TIMESTAMP
+             WHERE product_id = ?`</span>,
+            item.Quantity, item.ProductID)
+        <span class="k">if</span> <span class="n">err</span> != <span class="k">nil</span> {
+            <span class="k">return</span> <span class="t">domain.Order</span>{}, <span class="n">err</span>
+        }
+    }
+
+    <span class="k">return</span> <span class="t">domain.Order</span>{ID: orderID, Status: <span class="s">"pending"</span>, Items: order.Items}, tx.<span class="m">Commit</span>()
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ defer tx.Rollback() 的慣用法</div>
+        <p><code>defer tx.Rollback()</code> 放在 <code>BeginTx</code> 之後，確保任何早期 <code>return</code> 都能回滾。<b>若 <code>tx.Commit()</code> 已成功，後續的 <code>Rollback()</code> 會安全地回傳 <code>ErrTxDone</code> 並被忽略</b>——這是 Go 標準的 transaction 慣用法，不需要 if/else 包裹。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>列表查詢：分頁與過濾</h3>
+      <p>分頁用 <code>LIMIT</code> / <code>OFFSET</code>；過濾條件動態組合（避免 SQL injection，一律用 <code>?</code> 佔位）；回傳結果含 <code>total</code>（需額外一條 COUNT 查詢），讓前端能計算總頁數。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">internal/store/product.go（查詢片段）</span></div>
+<pre><span class="k">func</span> (s *<span class="t">SQLiteProductStore</span>) <span class="m">List</span>(ctx <span class="t">context.Context</span>, f <span class="t">domain.ProductFilter</span>) ([]<span class="t">domain.Product</span>, <span class="t">int</span>, <span class="t">error</span>) {
+    where := []<span class="t">string</span>{<span class="s">"1=1"</span>}
+    args  := []<span class="k">any</span>{}
+
+    <span class="k">if</span> f.Name != <span class="s">""</span> {
+        where = <span class="m">append</span>(where, <span class="s">"name LIKE ?"</span>)
+        args  = <span class="m">append</span>(args, <span class="s">"%"</span>+f.Name+<span class="s">"%"</span>)
+    }
+    <span class="k">if</span> f.Category != <span class="s">""</span> {
+        where = <span class="m">append</span>(where, <span class="s">"category = ?"</span>)
+        args  = <span class="m">append</span>(args, f.Category)
+    }
+    <span class="k">if</span> f.MinPrice &gt; <span class="m">0</span> {
+        where = <span class="m">append</span>(where, <span class="s">"price &gt;= ?"</span>)
+        args  = <span class="m">append</span>(args, f.MinPrice)
+    }
+    <span class="k">if</span> f.MaxPrice &gt; <span class="m">0</span> {
+        where = <span class="m">append</span>(where, <span class="s">"price &lt;= ?"</span>)
+        args  = <span class="m">append</span>(args, f.MaxPrice)
+    }
+
+    cond := strings.<span class="m">Join</span>(where, <span class="s">" AND "</span>)
+
+    <span class="c">// 取 total（不含分頁）</span>
+    <span class="k">var</span> total <span class="t">int</span>
+    _ = s.db.<span class="m">QueryRowContext</span>(ctx, <span class="s">"SELECT COUNT(*) FROM products WHERE "</span>+cond, args...).<span class="m">Scan</span>(&amp;total)
+
+    <span class="c">// 分頁查詢</span>
+    offset := (f.Page - <span class="m">1</span>) * f.Limit
+    rows, <span class="n">err</span> := s.db.<span class="m">QueryContext</span>(ctx,
+        <span class="s">"SELECT id, name, category, price, created_at FROM products WHERE "</span>+cond+
+        <span class="s">" ORDER BY id DESC LIMIT ? OFFSET ?"</span>,
+        <span class="m">append</span>(args, f.Limit, offset)...)
+    <span class="k">if</span> <span class="n">err</span> != <span class="k">nil</span> {
+        <span class="k">return</span> <span class="k">nil</span>, <span class="m">0</span>, <span class="n">err</span>
+    }
+    <span class="k">defer</span> rows.<span class="m">Close</span>()
+
+    <span class="k">var</span> products []<span class="t">domain.Product</span>
+    <span class="k">for</span> rows.<span class="m">Next</span>() {
+        <span class="k">var</span> p <span class="t">domain.Product</span>
+        <span class="k">if</span> <span class="n">err</span> := rows.<span class="m">Scan</span>(&amp;p.ID, &amp;p.Name, &amp;p.Category, &amp;p.Price, &amp;p.CreatedAt); <span class="n">err</span> != <span class="k">nil</span> {
+            <span class="k">return</span> <span class="k">nil</span>, <span class="m">0</span>, <span class="n">err</span>
+        }
+        products = <span class="m">append</span>(products, p)
+    }
+    <span class="k">return</span> products, total, rows.<span class="m">Err</span>()
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>REST 語意與狀態碼</h3>
+      <p>狀態碼是 API 合約的一部分，選錯會讓呼叫方無從判斷如何處理。遵守以下慣例，讓 API 行為可預測。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">狀態碼對照</span></div>
+<pre><span class="c">// 201 Created + Location header</span>
+w.<span class="m">Header</span>().<span class="m">Set</span>(<span class="s">"Location"</span>,
+    fmt.<span class="m">Sprintf</span>(<span class="s">"/orders/%d"</span>, order.ID))
+w.<span class="m">WriteHeader</span>(http.StatusCreated)
+
+<span class="c">// 404 Not Found（商品不存在）</span>
+w.<span class="m">WriteHeader</span>(http.StatusNotFound)
+
+<span class="c">// 409 Conflict（庫存不足）</span>
+w.<span class="m">WriteHeader</span>(http.StatusConflict)
+
+<span class="c">// 400 Bad Request（JSON 格式錯誤）</span>
+w.<span class="m">WriteHeader</span>(http.StatusBadRequest)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">分頁回應 DTO</span></div>
+<pre><span class="k">type</span> <span class="t">PagedResponse</span>[T <span class="k">any</span>] <span class="k">struct</span> {
+    Data  []T <span class="s">`json:"data"`</span>
+    Total <span class="t">int</span> <span class="s">`json:"total"`</span>
+    Page  <span class="t">int</span> <span class="s">`json:"page"`</span>
+    Limit <span class="t">int</span> <span class="s">`json:"limit"`</span>
+}
+
+<span class="c">// 呼叫方：</span>
+resp := <span class="t">PagedResponse</span>[<span class="t">ProductResponse</span>]{
+    Data:  toResponses(products),
+    Total: total,
+    Page:  filter.Page,
+    Limit: filter.Limit,
+}
+<span class="m">writeJSON</span>(w, http.StatusOK, resp)</pre>
+        </div>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 交易的本質</h3>
+        <p>「建立訂單扣庫存」不是兩件事——它是<b>一件不可分割的事</b>。資料庫交易讓你把多個 SQL 語句包成原子操作：全成功或全不做。在 Go 裡，<code>defer tx.Rollback()</code> + 最後 <code>tx.Commit()</code> 這個模式既安全又清晰，是所有需要 ACID 的業務邏輯的標準起手式。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>建立 schema.sql，在 SQLite 建好 <code>products</code>、<code>inventory</code>、<code>orders</code>、<code>order_items</code> 四張表，插入幾筆測試商品與庫存。</li>
+        <li>實作 <code>POST /orders</code>：service 層先讀庫存判斷是否充足，再呼叫 store 的 <code>CreateTx</code> 開交易完成建單與扣庫存；庫存不足回 409，缺商品回 404，成功回 201 + <code>Location</code> header。</li>
+        <li>實作 <code>GET /products</code>：解析 <code>name</code>、<code>category</code>、<code>min_price</code>、<code>max_price</code>、<code>page</code>、<code>limit</code> 參數，動態組合 WHERE 條件，回傳含 <code>total</code> 的分頁 JSON。</li>
+        <li>用 <code>curl</code> 測試三個情境：(a) 成功建單並確認庫存減少；(b) 再次下單超過剩餘庫存，確認回 409；(c) <code>GET /products?category=electronics&amp;page=1&amp;limit=5</code> 確認過濾與分頁正確。</li>
+        <li>故意讓交易中途失敗（例如插入 order_items 時給不存在的 product_id），確認資料庫沒有留下一半的訂單記錄。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>動態 WHERE 條件建議用 <code>[]string</code> 收集條件片段、<code>[]any</code> 收集參數，最後用 <code>strings.Join(where, " AND ")</code> 組合——比字串拼接安全，也比 ORM 透明。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d21c1"><span class="c-text">三聚合的 domain struct 與資料表建立完成，關聯正確</span></li>
+      <li class="check"><input type="checkbox" data-check="d21c2"><span class="c-text"><code>POST /orders</code> 在庫存充足時成功，回 201 + Location；庫存不足回 409</span></li>
+      <li class="check"><input type="checkbox" data-check="d21c3"><span class="c-text">交易一致性確認：中途失敗時資料庫無殘留記錄</span></li>
+      <li class="check"><input type="checkbox" data-check="d21c4"><span class="c-text"><code>GET /products</code> 支援過濾與分頁，回傳含 <code>total</code> 的 JSON</span></li>
+      <li class="check"><input type="checkbox" data-check="d21c5"><span class="c-text">用 <code>curl</code> 手動驗證三個情境：成功下單、庫存不足 409、過濾查詢</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://pkg.go.dev/database/sql#Tx" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">database/sql.Tx</div>
+        <div class="r-desc">官方文件，說明 BeginTx、Commit、Rollback 與 savepoint 用法</div>
+      </a>
+      <a href="https://www.alexedwards.net/blog/how-to-manage-database-timeouts-and-cancellations-in-go" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Database Timeouts and Cancellations in Go</div>
+        <div class="r-desc">說明 context 如何與 SQL 查詢配合，避免長查詢佔用連線池</div>
+      </a>
+      <a href="https://restfulapi.net/rest-api-design-tutorial-with-example/" target="_blank" rel="noopener">
+        <div class="r-kind">Reference</div>
+        <div class="r-title">REST API 設計指南</div>
+        <div class="r-desc">涵蓋資源命名、HTTP method 語意、狀態碼選擇的實務建議</div>
+      </a>
+      <a href="https://use-the-index-luke.com/sql/partial-results/fetch-next-page" target="_blank" rel="noopener">
+        <div class="r-kind">Reference</div>
+        <div class="r-title">分頁：LIMIT/OFFSET vs Cursor</div>
+        <div class="r-desc">解釋 offset 分頁的侷限與 keyset（cursor）分頁的優勢，供進階參考</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-20.html"><span class="dir">← 上一天</span><span class="pg-title">Day 20 · 分層與基礎建設</span></a>
+      <a class="next" href="day-22.html"><span class="dir">下一天 →</span><span class="pg-title">Day 22 · 驗證與一致的回應</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 21 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

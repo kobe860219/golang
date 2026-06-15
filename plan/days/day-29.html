@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 29 · 文件與打磨 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-29">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 4 · 收尾</span>
+      <span class="sep">/</span>
+      <b>Day 29</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-28.html">← Day 28</a>
+      <a href="day-30.html">Day 30 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 29 / 30</span>
+      <span class="week-pill">Week 4 · 業界水準</span>
+    </div>
+    <h1 class="day-title reveal">文件與打磨</h1>
+    <p class="lede reveal">好文件讓作品有分量——寫好 <b>README</b>（簡介、架構決策、如何跑）、補齊 <b>godoc 註解</b>、產生 <b>OpenAPI</b> 文件，最後用 <code>golangci-lint</code> 把程式碼清乾淨。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">README</span>
+      <span class="chip">godoc</span>
+      <span class="chip">OpenAPI</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>寫出完整 README：<b>專案簡介、架構分層說明、如何跑、API 摘要、技術選型取捨</b>。</li>
+      <li>掌握 Go 的 <b>godoc 慣例</b>：所有匯出識別字的註解以名稱開頭、寫完整句子，確保 <code>go doc</code> 輸出可讀。</li>
+      <li>用 <b>swaggo/swag</b> 從 handler 註解產生 swagger UI，或手寫 <code>openapi.yaml</code>。</li>
+      <li>跑 <code>golangci-lint run ./...</code> 清乾淨所有 lint 警告，並統一命名風格。</li>
+      <li>移除死碼與殘留 TODO，確保 <code>gofmt</code> / <code>goimports</code> 整理後 diff 為零。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <div class="note reveal">
+      <div class="n">ⓘ 收尾階段</div>
+      <p>Day 29–30 是<b>打磨與展望</b>階段，不引入新語法——今天專注在文件品質與程式碼整潔。好的文件與乾淨的程式碼是讓 capstone 能放履歷的最後一哩路。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>README：讓人看懂你的作品</h3>
+      <p>README 是專案的第一印象。除了「如何跑」，更重要的是讓讀者理解<b>為什麼這樣設計</b>。建議包含以下段落：</p>
+      <ul>
+        <li><b>專案簡介</b>：一句話說清楚這是什麼，解決什麼問題。</li>
+        <li><b>架構決策（ADR 精神）</b>：為何選 SQLite 而非 PostgreSQL？為何分 handler/service/repository 三層？把取捨寫下來，比架構圖更有說服力。</li>
+        <li><b>如何跑</b>：<code>docker compose up</code> 或 <code>go run ./cmd/api</code>，附環境變數說明。</li>
+        <li><b>API 摘要</b>：列出端點、HTTP method、request/response 概要。</li>
+        <li><b>技術選型</b>：Go 1.24、SQLite、chi router、JWT 認證——簡短說明選用理由。</li>
+      </ul>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">README.md 段落範例</span></div>
+<pre><span class="c">## 架構決策</span>
+
+<span class="c">### 為何選 SQLite</span>
+<span class="c">Capstone 定位為單機展示，SQLite 無需額外基礎建設，</span>
+<span class="c">且 Go 的 `database/sql` 介面讓未來切換 PostgreSQL</span>
+<span class="c">只需替換驅動，repository 層程式碼不變。</span>
+
+<span class="c">### 分層架構</span>
+<span class="c">handler → service → repository</span>
+<span class="c">每層只依賴下一層的 interface，方便單元測試替換。</span></pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>godoc：讓工具替你說話</h3>
+      <p>Go 的文件直接從原始碼產生：<b>匯出的識別字前一行加上以該名稱開頭的完整句子</b>，<code>go doc</code> 與 pkg.go.dev 就能自動展示。這不是可選項——godoc 慣例是 Go 社群的共識。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">order/service.go</span></div>
+<pre><span class="c">// Package order 實作訂單建立、查詢與取消的商業邏輯。</span>
+<span class="k">package</span> order
+
+<span class="c">// ErrInsufficientStock 表示下單數量超過現有庫存。</span>
+<span class="k">var</span> <span class="n">ErrInsufficientStock</span> = errors.<span class="m">New</span>(<span class="s">"insufficient stock"</span>)
+
+<span class="c">// Service 封裝訂單相關的商業邏輯。</span>
+<span class="k">type</span> <span class="t">Service</span> <span class="k">struct</span> {
+    repo <span class="t">Repository</span>
+}
+
+<span class="c">// NewService 建立並回傳一個以 repo 為資料來源的 Service。</span>
+<span class="k">func</span> <span class="m">NewService</span>(repo <span class="t">Repository</span>) *<span class="t">Service</span> {
+    <span class="k">return</span> &amp;<span class="t">Service</span>{repo: repo}
+}
+
+<span class="c">// CreateOrder 驗證庫存後建立訂單，若庫存不足回傳 ErrInsufficientStock。</span>
+<span class="k">func</span> (s *<span class="t">Service</span>) <span class="m">CreateOrder</span>(ctx <span class="t">context.Context</span>, in <span class="t">CreateOrderInput</span>) (<span class="t">Order</span>, <span class="t">error</span>) {
+    <span class="c">// ...</span>
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 慣例重點</div>
+        <p>套件層級的 doc comment 寫在 <code>package</code> 宣告前；函式/型別/變數的 comment 緊貼宣告行，中間不能有空行，否則 godoc 不會把它視為文件。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>OpenAPI：讓 API 有規格可循</h3>
+      <p>兩種做法各有適用場景：<b>swaggo/swag</b> 從 handler 上方的 annotation 自動產生 <code>swagger.json</code> 並掛上 Swagger UI；<b>手寫 openapi.yaml</b> 則更精確、不污染程式碼，適合 API-first 工作流。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">swaggo annotation 範例</span></div>
+<pre><span class="c">// CreateOrder godoc</span>
+<span class="c">// @Summary     建立訂單</span>
+<span class="c">// @Tags        orders</span>
+<span class="c">// @Accept      json</span>
+<span class="c">// @Produce     json</span>
+<span class="c">// @Param       body body CreateOrderInput true "訂單內容"</span>
+<span class="c">// @Success     201 {object} Order</span>
+<span class="c">// @Failure     400 {object} ErrorResponse</span>
+<span class="c">// @Failure     401 {object} ErrorResponse</span>
+<span class="c">// @Router      /orders [post]</span>
+<span class="k">func</span> (h *<span class="t">OrderHandler</span>) <span class="m">CreateOrder</span>(w <span class="t">http.ResponseWriter</span>, r *<span class="t">http.Request</span>) {
+    <span class="c">// ...</span>
+}</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang sh">shell</span><span class="file">swag 產生指令</span></div>
+<pre><span class="c"># 安裝</span>
+go install github.com/swaggo/swag/cmd/swag@latest
+
+<span class="c"># 從 main.go 向下掃描 annotation</span>
+swag init -g cmd/api/main.go
+
+<span class="c"># 掛上 Swagger UI（在 router 初始化）</span>
+<span class="c"># import swaggerFiles "github.com/swaggo/files"</span>
+<span class="c"># import ginSwagger "github.com/swaggo/gin-swagger"</span>
+<span class="c"># r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))</span>
+
+<span class="c"># 或手寫 openapi.yaml（API-first 風格）</span>
+<span class="c"># 之後用 oapi-codegen 從 spec 產生 stub</span></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>golangci-lint：最後一道品質關卡</h3>
+      <p><code>golangci-lint</code> 整合超過 50 個 linter，一次指令搞定。建議在 CI（Day 28 已設定）與本機都跑。常見問題包括：未處理的 error 回傳、過長函式、神奇數字、拼字錯誤、命名不符慣用法（如 <code>Id</code> 應為 <code>ID</code>、<code>Url</code> 應為 <code>URL</code>）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 安裝（建議用官方安裝腳本或 brew，勿 go install）</span>
+curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh \
+  | sh -s -- -b $(go env GOPATH)/bin v1.59.1
+
+<span class="c"># 跑全部 linter</span>
+golangci-lint run ./...
+
+<span class="c"># 只跑特定 linter</span>
+golangci-lint run --enable=gocritic,godot ./...
+
+<span class="c"># 自動修正可修正的問題</span>
+golangci-lint run --fix ./...</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ .golangci.yml</div>
+        <p>在專案根目錄放 <code>.golangci.yml</code> 設定要啟用的 linter 與排除規則。把它加入版本控制，讓整個團隊用同一份設定。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>程式碼只有你自己看得懂，文件才讓別人（包括三個月後的你）看得懂。<b>godoc 是免費的——只要你養成寫 comment 的習慣</b>；README 的架構決策說明，比任何架構圖都更能展示你的工程思維。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>寫完整 README：必須包含<b>架構決策</b>段，說明至少兩個技術選型的取捨理由（例如 SQLite vs PostgreSQL、chi vs gin）；加上 <code>docker compose up</code> 或 <code>go run</code> 的完整啟動步驟。</li>
+        <li>為所有匯出的 service、repository interface、主要 struct 與 error 變數補上符合 godoc 慣例的 comment；跑 <code>go doc ./...</code> 確認輸出可讀。</li>
+        <li>選擇 swaggo/swag 或手寫 <code>openapi.yaml</code>，為 <b>POST /orders</b>、<b>GET /orders/:id</b>、<b>GET /products</b> 三個端點產生 API 規格；確認 swagger UI 可正常開啟（或 yaml 語法無誤）。</li>
+        <li>跑 <code>golangci-lint run ./...</code>，把所有警告清為零；跑 <code>goimports -w .</code> 整理 import，確認 <code>git diff</code> 中 import 區塊已排整齊。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>golangci-lint 第一次跑可能警告很多，優先處理 <code>errcheck</code>（未處理 error）與 <code>revive</code>（命名慣用法）；其他可加 <code>//nolint:linter-name</code> 加上理由先略過，不要一次全改到壓力大。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d29c1"><span class="c-text">README 包含架構決策段，說明了至少兩個技術選型的取捨</span></li>
+      <li class="check"><input type="checkbox" data-check="d29c2"><span class="c-text">所有匯出識別字都有 godoc comment，且以名稱開頭、是完整句子</span></li>
+      <li class="check"><input type="checkbox" data-check="d29c3"><span class="c-text">OpenAPI 規格完成（swag 產生或手寫 yaml），三個主要端點都有文件</span></li>
+      <li class="check"><input type="checkbox" data-check="d29c4"><span class="c-text"><code>golangci-lint run ./...</code> 輸出零警告（或每個 nolint 都有理由）</span></li>
+      <li class="check"><input type="checkbox" data-check="d29c5"><span class="c-text"><code>goimports -w .</code> 後 <code>git diff</code> 顯示 import 已整齊，無多餘死碼與 TODO</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/blog/godoc" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Godoc: documenting Go code</div>
+        <div class="r-desc">官方部落格，godoc 慣例與最佳實踐的權威說明</div>
+      </a>
+      <a href="https://github.com/swaggo/swag" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">swaggo/swag</div>
+        <div class="r-desc">從 Go annotation 產生 OpenAPI 2.0 / Swagger UI，支援 chi、gin、echo</div>
+      </a>
+      <a href="https://golangci-lint.run/" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">golangci-lint</div>
+        <div class="r-desc">整合 50+ linter 的一站式靜態分析工具，附設定範本</div>
+      </a>
+      <a href="https://pkg.go.dev/golang.org/x/tools/cmd/goimports" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">goimports</div>
+        <div class="r-desc">自動補全、排序、移除未用 import，是 gofmt 的超集</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-28.html"><span class="dir">← 上一天</span><span class="pg-title">Day 28 · CI 流水線</span></a>
+      <a class="next" href="day-30.html"><span class="dir">下一天 →</span><span class="pg-title">Day 30 · 自我 code review 與收尾</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 29 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

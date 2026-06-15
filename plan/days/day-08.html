@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 08 · goroutine 與 channel — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-08">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 08</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-07.html">← Day 07</a>
+      <a href="day-09.html">Day 09 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 08 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">goroutine 與 channel</h1>
+    <p class="lede reveal">Go 的超能力——用 <b>goroutine</b> 與 <b>channel</b> 以 <b>CSP</b> 思考並發，而非 async/await 或一堆鎖。用通訊共享記憶體，而非用共享記憶體通訊。</p>
+    <div class="chips reveal">
+      <span class="chip star">goroutine</span>
+      <span class="chip">channel</span>
+      <span class="chip">select</span>
+      <span class="chip">⏱ 1.5–2 hr</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>go</code> 關鍵字啟動 goroutine，理解它比執行緒更輕量的原因。</li>
+      <li>用 <code>make(chan T)</code> 建立 channel，區分 <b>unbuffered</b>（同步交會）與 <b>buffered</b>（有容量）的行為差異。</li>
+      <li>用 <code>close(ch)</code> 關閉 channel 並用 <code>for v := range ch</code> 消費所有值。</li>
+      <li>用 <code>select</code> 同時等待多個 channel，搭配 <code>time.After</code> 實作逾時。</li>
+      <li>說出「用通訊共享記憶體」的意義，並能用 <code>go run -race</code> 偵測 data race。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的並發模型有多種選擇；Go 把思維統一到 goroutine + channel。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>threading.Thread / asyncio</code><small>執行緒或協程，需選擇正確工具</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>go f()</code><small>goroutine，更輕量（初始 ~2 KB stack），可同時跑數千個</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>queue.Queue</code><small>執行緒安全佇列，傳遞資料</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>make(chan T)</code><small>channel，型別安全、內建同步語意</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>asyncio.gather(*coros)</code><small>並行執行多個協程並等待全部完成</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>多個 go f() + channel / WaitGroup</code><small>啟動多個 goroutine，用 channel 或 WaitGroup 彙整</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>result = await coro()</code><small>等待協程完成並取得結果</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>v := &lt;-ch</code><small>channel 接收阻塞，直到有值才繼續</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>goroutine：極輕量的並發單元</h3>
+      <p>在函式呼叫前加 <code>go</code>，該函式就在新的 goroutine 中執行。goroutine 由 Go runtime 排程，初始 stack 約 2 KB（遠小於 OS 執行緒的 MB 級），可輕鬆建立數千個。<b>注意：main goroutine 結束，所有其他 goroutine 也立即終止。</b></p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">thread_demo.py</span></div>
+<pre><span class="k">import</span> threading
+
+<span class="k">def</span> <span class="m">greet</span>(name):
+    <span class="k">print</span>(<span class="s">f"Hello, </span>{name}<span class="s">"</span>)
+
+t = threading.<span class="t">Thread</span>(target=greet, args=(<span class="s">"Go"</span>,))
+t.start()
+t.join()</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">goroutine.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> (
+    <span class="s">"fmt"</span>
+    <span class="s">"sync"</span>
+)
+
+<span class="k">func</span> <span class="m">greet</span>(name <span class="t">string</span>, wg *<span class="t">sync.WaitGroup</span>) {
+    <span class="k">defer</span> wg.<span class="m">Done</span>()
+    fmt.<span class="m">Println</span>(<span class="s">"Hello,"</span>, name)
+}
+
+<span class="k">func</span> <span class="m">main</span>() {
+    <span class="k">var</span> wg <span class="t">sync.WaitGroup</span>
+    wg.<span class="m">Add</span>(<span class="n">1</span>)
+    <span class="k">go</span> <span class="m">greet</span>(<span class="s">"Go"</span>, &amp;wg)
+    wg.<span class="m">Wait</span>()
+}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ main 結束則全部結束</div>
+        <p>若 <code>main()</code> 在 goroutine 跑完前返回，程式直接退出。今天先用 channel 或 <code>sync.WaitGroup</code> 等待；Day 09 會深入 WaitGroup。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>channel：goroutine 之間的通訊管道</h3>
+      <p>channel 是有型別的管道，用 <code>make</code> 建立。<b>unbuffered channel</b>（容量 0）：送方阻塞直到收方準備好——雙方在同一點交會（rendezvous）。<b>buffered channel</b>（容量 N）：送方在佇列滿之前不阻塞，提供緩衝彈性。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">channel_demo.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> <span class="s">"fmt"</span>
+
+<span class="k">func</span> <span class="m">sum</span>(a, b <span class="t">int</span>, ch <span class="k">chan</span>&lt;- <span class="t">int</span>) {
+    ch &lt;- a + b  <span class="c">// 送出結果</span>
+}
+
+<span class="k">func</span> <span class="m">main</span>() {
+    <span class="c">// unbuffered：送收必須同時就緒</span>
+    ch := <span class="m">make</span>(<span class="k">chan</span> <span class="t">int</span>)
+    <span class="k">go</span> <span class="m">sum</span>(<span class="n">3</span>, <span class="n">4</span>, ch)
+    result := &lt;-ch   <span class="c">// 阻塞直到 goroutine 送出</span>
+    fmt.<span class="m">Println</span>(result) <span class="c">// 7</span>
+
+    <span class="c">// buffered：容量 3，送方最多送 3 個才阻塞</span>
+    buf := <span class="m">make</span>(<span class="k">chan</span> <span class="t">string</span>, <span class="n">3</span>)
+    buf &lt;- <span class="s">"a"</span>
+    buf &lt;- <span class="s">"b"</span>
+    fmt.<span class="m">Println</span>(&lt;-buf) <span class="c">// "a"</span>
+}</pre>
+      </div>
+      <p>channel 方向可在型別中宣告：<code>chan&lt;- T</code> 只能送、<code>&lt;-chan T</code> 只能收，讓編譯器幫你保證方向正確。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>close 與 range：消費完整個 channel</h3>
+      <p>用 <code>close(ch)</code> 告知接收方「不再有新值」。接收方可用 <code>for v := range ch</code> 持續收值直到 channel 關閉，也可用 <code>v, ok := &lt;-ch</code> 手動判斷是否已關閉。<b>只有送方應該 close channel</b>——接收方 close 會 panic。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">range_channel.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> <span class="s">"fmt"</span>
+
+<span class="k">func</span> <span class="m">producer</span>(ch <span class="k">chan</span>&lt;- <span class="t">int</span>) {
+    <span class="k">for</span> i := <span class="n">0</span>; i &lt; <span class="n">5</span>; i++ {
+        ch &lt;- i
+    }
+    <span class="m">close</span>(ch) <span class="c">// 送方負責關閉</span>
+}
+
+<span class="k">func</span> <span class="m">main</span>() {
+    ch := <span class="m">make</span>(<span class="k">chan</span> <span class="t">int</span>)
+    <span class="k">go</span> <span class="m">producer</span>(ch)
+
+    <span class="k">for</span> v := <span class="k">range</span> ch { <span class="c">// channel 關閉後自動結束迴圈</span>
+        fmt.<span class="m">Println</span>(v)
+    }
+
+    <span class="c">// 手動判斷是否關閉</span>
+    ch2 := <span class="m">make</span>(<span class="k">chan</span> <span class="t">int</span>, <span class="n">1</span>)
+    ch2 &lt;- <span class="n">42</span>
+    <span class="m">close</span>(ch2)
+    v, ok := &lt;-ch2
+    fmt.<span class="m">Println</span>(v, ok)  <span class="c">// 42 true</span>
+    v, ok = &lt;-ch2
+    fmt.<span class="m">Println</span>(v, ok)  <span class="c">// 0 false（已關閉）</span>
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>select：同時等待多個 channel</h3>
+      <p><code>select</code> 像 <code>switch</code>，但每個 <code>case</code> 是一個 channel 操作。哪個 channel 先就緒就執行哪個分支；多個同時就緒則隨機選一個。加上 <code>default</code> 分支可讓 select 非阻塞（立即返回）。搭配 <code>time.After</code> 可實作逾時保護。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">select_demo.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> (
+    <span class="s">"fmt"</span>
+    <span class="s">"time"</span>
+)
+
+<span class="k">func</span> <span class="m">slowOp</span>(ch <span class="k">chan</span>&lt;- <span class="t">string</span>) {
+    time.<span class="m">Sleep</span>(<span class="n">2</span> * time.Second)
+    ch &lt;- <span class="s">"done"</span>
+}
+
+<span class="k">func</span> <span class="m">main</span>() {
+    result := <span class="m">make</span>(<span class="k">chan</span> <span class="t">string</span>)
+    <span class="k">go</span> <span class="m">slowOp</span>(result)
+
+    <span class="k">select</span> {
+    <span class="k">case</span> r := &lt;-result:
+        fmt.<span class="m">Println</span>(<span class="s">"got:"</span>, r)
+    <span class="k">case</span> &lt;-time.<span class="m">After</span>(<span class="n">1</span> * time.Second):
+        fmt.<span class="m">Println</span>(<span class="s">"timeout!"</span>) <span class="c">// 1 秒後觸發</span>
+    }
+
+    <span class="c">// default 讓 select 非阻塞</span>
+    ch := <span class="m">make</span>(<span class="k">chan</span> <span class="t">int</span>, <span class="n">1</span>)
+    <span class="k">select</span> {
+    <span class="k">case</span> v := &lt;-ch:
+        fmt.<span class="m">Println</span>(<span class="s">"recv:"</span>, v)
+    <span class="k">default</span>:
+        fmt.<span class="m">Println</span>(<span class="s">"no value ready"</span>)
+    }
+}</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">05</span>用通訊共享記憶體</h3>
+      <p>Go 並發的核心哲學來自 CSP（Communicating Sequential Processes）：<b>不要用共享記憶體來通訊，要用通訊來共享記憶體</b>。透過 channel 傳遞資料的所有權，避免多個 goroutine 同時讀寫同一塊記憶體，讓程式更易推理。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">fan_out.go</span></div>
+<pre><span class="k">package</span> main
+
+<span class="k">import</span> (
+    <span class="s">"fmt"</span>
+    <span class="s">"sync"</span>
+)
+
+<span class="k">func</span> <span class="m">worker</span>(id <span class="t">int</span>, jobs &lt;-<span class="k">chan</span> <span class="t">int</span>, results <span class="k">chan</span>&lt;- <span class="t">int</span>, wg *<span class="t">sync.WaitGroup</span>) {
+    <span class="k">defer</span> wg.<span class="m">Done</span>()
+    <span class="k">for</span> j := <span class="k">range</span> jobs {
+        results &lt;- j * j  <span class="c">// 計算平方後送出</span>
+    }
+}
+
+<span class="k">func</span> <span class="m">main</span>() {
+    jobs    := <span class="m">make</span>(<span class="k">chan</span> <span class="t">int</span>, <span class="n">10</span>)
+    results := <span class="m">make</span>(<span class="k">chan</span> <span class="t">int</span>, <span class="n">10</span>)
+
+    <span class="k">var</span> wg <span class="t">sync.WaitGroup</span>
+    <span class="k">for</span> w := <span class="n">1</span>; w &lt;= <span class="n">3</span>; w++ {
+        wg.<span class="m">Add</span>(<span class="n">1</span>)
+        <span class="k">go</span> <span class="m">worker</span>(w, jobs, results, &amp;wg)
+    }
+
+    <span class="k">for</span> j := <span class="n">1</span>; j &lt;= <span class="n">5</span>; j++ {
+        jobs &lt;- j
+    }
+    <span class="m">close</span>(jobs)
+
+    <span class="k">go</span> <span class="k">func</span>() {
+        wg.<span class="m">Wait</span>()
+        <span class="m">close</span>(results)
+    }()
+
+    <span class="k">for</span> r := <span class="k">range</span> results {
+        fmt.<span class="m">Println</span>(r)
+    }
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 用 -race 找 data race</div>
+        <p>執行 <code>go run -race main.go</code> 或 <code>go test -race ./...</code>，race detector 會在執行期偵測多個 goroutine 同時存取同一記憶體且至少一個在寫的情況，並印出詳細 stack trace。<b>開發期務必跑過 -race</b>。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p><b>用通訊共享記憶體，而非用共享記憶體通訊</b>（Don't communicate by sharing memory; share memory by communicating）——這句話是 Go 並發設計的根基。channel 傳遞的不只是資料，更是<b>所有權</b>。誰負責 <code>close</code> 要在設計時明確決定，不能模糊。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>啟動 5 個 goroutine，每個計算自己的編號平方，透過 <code>channel</code> 送回 main，main 收集後印出所有結果。</li>
+        <li>用一個 unbuffered channel 與一個 buffered channel（容量 3）各做一次送收，觀察阻塞行為差異（可加 <code>fmt.Println</code> 在送收前後追蹤順序）。</li>
+        <li>寫一個 <code>producer</code> 函式，送出 1–10 後 <code>close(ch)</code>；main 用 <code>for v := range ch</code> 消費並印出，確認迴圈自動結束。</li>
+        <li>用 <code>select</code> + <code>time.After(500 * time.Millisecond)</code> 包裝一個需要 1 秒的操作，觸發逾時分支並印出提示訊息。</li>
+        <li>故意在兩個 goroutine 中同時讀寫同一個 <code>map</code>，用 <code>go run -race</code> 觸發 race detector，看輸出的警告內容。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>buffered channel 在「送方先跑、收方後收」的情境很自然；unbuffered 適合「需要確認對方收到」的場景。<code>time.After</code> 回傳的是 <code>&lt;-chan time.Time</code>，直接放進 select case 即可。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d8c1"><span class="c-text">能用 <code>go f()</code> 啟動 goroutine，並說出它與 OS 執行緒的差異</span></li>
+      <li class="check"><input type="checkbox" data-check="d8c2"><span class="c-text">能建立 unbuffered 與 buffered channel，說出兩者阻塞行為的不同</span></li>
+      <li class="check"><input type="checkbox" data-check="d8c3"><span class="c-text">能用 <code>close</code> + <code>for range</code> 正確消費 channel 所有值</span></li>
+      <li class="check"><input type="checkbox" data-check="d8c4"><span class="c-text">能用 <code>select</code> + <code>time.After</code> 實作逾時，理解 default 分支的非阻塞效果</span></li>
+      <li class="check"><input type="checkbox" data-check="d8c5"><span class="c-text">跑過 <code>go run -race</code>，能解讀 race detector 的警告訊息</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/tour/concurrency/1" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">A Tour of Go · Concurrency</div>
+        <div class="r-desc">官方互動教學的並發章節，goroutine 到 channel 全覆蓋</div>
+      </a>
+      <a href="https://go.dev/blog/codelab-share" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Share Memory By Communicating</div>
+        <div class="r-desc">Go 官方 Blog，解釋 CSP 思維與 channel 設計哲學</div>
+      </a>
+      <a href="https://go.dev/doc/effective_go#concurrency" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Effective Go · Concurrency</div>
+        <div class="r-desc">地道 Go 並發慣用法，包含 pipeline 與 fan-out 模式</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">go run -race</div>
+        <div class="r-desc">開發期每次跑測試都加 -race；CI 也加上，catching race 遠比 debug 線上 panic 便宜</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-07.html"><span class="dir">← 上一天</span><span class="pg-title">Day 07 · error 處理</span></a>
+      <a class="next" href="day-09.html"><span class="dir">下一天 →</span><span class="pg-title">Day 09 · 並發進階：sync 與 context</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 08 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

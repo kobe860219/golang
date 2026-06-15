@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 14 · 整合複習 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-14">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 2 · 進階特性</span>
+      <span class="sep">/</span>
+      <b>Day 14</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-13.html">← Day 13</a>
+      <a href="day-15.html">Day 15 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 14 / 30</span>
+      <span class="week-pill">Week 2 · 工程習慣</span>
+    </div>
+    <h1 class="day-title reveal">整合複習</h1>
+    <p class="lede reveal">不學新語法，鞏固第 1–2 週——用測試保護下重構，導入 <b>lint</b>，刻意練習讀懂別人的 Go。鞏固比推進更重要，今天的目的是讓前兩週的知識在你腦中真正連結起來。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">refactor</span>
+      <span class="chip">lint</span>
+      <span class="chip">review</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>用 <code>kata</code> 練手——在有限時間內用標準庫 + 測試完成一個小問題。</li>
+      <li>先補 <b>table-driven 測試</b>再重構（紅綠重構循環），讓 <code>go test</code> 全程保持綠燈。</li>
+      <li>安裝並執行 <code>go vet</code>、<code>staticcheck</code>、<code>golangci-lint</code>，讀懂它們的輸出。</li>
+      <li>讀一段陌生的 Go 程式碼，能說出它的 package 切分邏輯、error 處理策略、interface 使用方式。</li>
+      <li>說出第 1–2 週哪個概念對你還模糊，並安排方法去補足。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">今天的定位</h2>
+    <div class="note reveal">
+      <div class="n">ⓘ 今天是複習日</div>
+      <p>今天整合前兩週所有概念，不引入新語法對照。重點是：<b>讓測試成為你重構的安全網</b>，讓 lint 成為你的靜默 reviewer，讓閱讀別人的 Go 程式碼成為一種習慣。這三件事在實際工作中每天都會用到。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>先補測試，再重構</h3>
+      <p>重構的前提是：有測試保護。流程是「紅（寫失敗的測試）→ 綠（讓測試過）→ 重構（保持綠）」。Go 的 table-driven test 讓這個循環非常自然——一次加多個 case，確保重構後所有 case 仍然通過。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">fizzbuzz_test.go</span></div>
+<pre><span class="k">package</span> kata_test
+
+<span class="k">import</span> (
+    <span class="s">"testing"</span>
+    <span class="s">"example/kata"</span>
+)
+
+<span class="k">func</span> <span class="m">TestFizzBuzz</span>(t *<span class="t">testing.T</span>) {
+    <span class="n">cases</span> := []<span class="k">struct</span> {
+        in   <span class="t">int</span>
+        want <span class="t">string</span>
+    }{
+        {<span class="m">1</span>, <span class="s">"1"</span>},
+        {<span class="m">3</span>, <span class="s">"Fizz"</span>},
+        {<span class="m">5</span>, <span class="s">"Buzz"</span>},
+        {<span class="m">15</span>, <span class="s">"FizzBuzz"</span>},
+        {<span class="m">30</span>, <span class="s">"FizzBuzz"</span>},
+    }
+    <span class="k">for</span> _, c := <span class="k">range</span> <span class="n">cases</span> {
+        <span class="n">got</span> := kata.<span class="m">FizzBuzz</span>(c.in)
+        <span class="k">if</span> <span class="n">got</span> != c.want {
+            t.<span class="m">Errorf</span>(<span class="s">"FizzBuzz(%d) = %q, want %q"</span>, c.in, <span class="n">got</span>, c.want)
+        }
+    }
+}</pre>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 先確認測試存在且可執行，再動生產代碼</span>
+go test ./...            <span class="c"># 全部綠才能重構</span>
+go test -run TestFizzBuzz -v <span class="c"># 看詳細輸出</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 重構守則</div>
+        <p>重構的定義是：<b>不改變外部行為的情況下改善程式碼結構</b>。每一步改動後立刻跑 <code>go test</code>，步子越小越安全。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>kata 練習：用標準庫解決小問題</h3>
+      <p>kata 的價值在於<b>限時、有測試、從標準庫找答案</b>。以 FizzBuzz 為例，延伸到字串處理（<code>strings</code>）與小計算（<code>strconv</code>、<code>math</code>），刻意不用第三方套件。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">fizzbuzz.go</span></div>
+<pre><span class="k">package</span> kata
+
+<span class="k">import</span> <span class="s">"strconv"</span>
+
+<span class="c">// FizzBuzz 回傳 n 對應的字串</span>
+<span class="k">func</span> <span class="m">FizzBuzz</span>(n <span class="t">int</span>) <span class="t">string</span> {
+    <span class="k">switch</span> {
+    <span class="k">case</span> n%<span class="m">15</span> == <span class="m">0</span>:
+        <span class="k">return</span> <span class="s">"FizzBuzz"</span>
+    <span class="k">case</span> n%<span class="m">3</span> == <span class="m">0</span>:
+        <span class="k">return</span> <span class="s">"Fizz"</span>
+    <span class="k">case</span> n%<span class="m">5</span> == <span class="m">0</span>:
+        <span class="k">return</span> <span class="s">"Buzz"</span>
+    <span class="k">default</span>:
+        <span class="k">return</span> strconv.<span class="m">Itoa</span>(n)
+    }
+}</pre>
+      </div>
+      <p>其他推薦 kata 題目：反轉字串（<code>[]rune</code> 處理 Unicode）、計算單詞頻率（<code>strings.Fields</code> + <code>map</code>）、河內塔遞迴、質數篩。每題都要先寫測試。</p>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>lint 工具鏈</h3>
+      <p>Go 有多層靜態分析工具，從基本到嚴格，按需選用。<b>go vet</b> 是最低門檻，務必在 CI 中跑。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span></div>
+<pre><span class="c"># 1. 內建：go vet（錯誤用法、可疑邏輯）</span>
+go vet ./...
+
+<span class="c"># 2. staticcheck：比 go vet 嚴格，找效能與 API 誤用</span>
+go install honnef.co/go/tools/cmd/staticcheck@latest
+staticcheck ./...
+
+<span class="c"># 3. golangci-lint：聚合器，一個指令跑多個 linter</span>
+<span class="c">#    建議專案根放 .golangci.yml 控制哪些 linter 啟用</span>
+golangci-lint run ./...
+
+<span class="c"># 4. 格式化（永遠先跑）</span>
+gofmt -w .
+goimports -w .          <span class="c"># 連 import 分組一起整理</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 工具定位</div>
+        <p><b>gofmt / goimports</b>：格式，沒有商量空間。<b>go vet</b>：錯誤用法，CI 必跑。<b>staticcheck</b>：進階靜態分析，找隱藏 bug。<b>golangci-lint</b>：聚合器，整合 50+ 個 linter，適合在 CI 一次執行、本地設 pre-commit hook。</p>
+      </div>
+      <div class="code">
+        <div class="code-head"><span class="lang sh">shell</span><span class="file">.golangci.yml（最小設定）</span></div>
+<pre>linters:
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - unused
+    - gofmt</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>讀懂別人的 Go：三個切入點</h3>
+      <p>閱讀陌生 Go 程式碼時，從三個面向切入：<b>package 切分</b>（職責如何劃分）、<b>error 處理</b>（是否每個 error 都被處理）、<b>interface 使用</b>（在哪裡定義、為了測試還是抽象）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">閱讀時要問的問題</span></div>
+<pre><span class="c">// 1. package 切分：這個 package 的職責是什麼？</span>
+<span class="c">//    依賴方向對嗎（domain 不依賴 infra）？</span>
+
+<span class="c">// 2. error 處理：所有 error 都有被處理或傳遞嗎？</span>
+<span class="c">//    有沒有裸 panic / 被吞掉的 error？</span>
+result, <span class="n">err</span> := someFunc()
+<span class="k">if</span> <span class="n">err</span> != <span class="k">nil</span> {      <span class="c">// Go 慣用法：立即處理</span>
+    <span class="k">return</span> <span class="k">nil</span>, <span class="n">err</span>  <span class="c">// 向上傳遞</span>
+}
+_ = result             <span class="c">// 故意忽略要有理由</span>
+
+<span class="c">// 3. interface：在哪裡定義？</span>
+<span class="c">//    Go 慣用法：interface 定義在使用方（而非實作方）</span>
+<span class="k">type</span> <span class="t">Storer</span> <span class="k">interface</span> {   <span class="c">// 定義在需要它的 package</span>
+    <span class="m">Save</span>(item <span class="t">Item</span>) <span class="t">error</span>
+    <span class="m">FindByID</span>(id <span class="t">int64</span>) (<span class="t">Item</span>, <span class="t">error</span>)
+}</pre>
+      </div>
+      <div class="keynote reveal">
+        <h3>// 整合週心法</h3>
+        <p>Go 的簡潔不是「什麼都不寫」，而是「<b>每一行都有理由在那裡</b>」。測試讓你有勇氣改，lint 讓你有標準可依，讀別人的 code 讓你知道什麼才算地道 Go。把這三件事做成習慣，比學新語法更有價值。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>挑一個 kata（建議：單詞頻率統計——輸入一段文字，輸出每個單詞出現次數），用 TDD 完成：先寫失敗的 table-driven test，再實作，讓 <code>go test -v</code> 全綠。</li>
+        <li>找第 1–2 週你自己寫的某段 code，先補 table-driven 測試（目標 3 個以上 case），確認測試綠後，進行至少一次有意義的重構（例如：抽出函式、改名讓意圖更清楚、消除重複）。</li>
+        <li>安裝 <code>golangci-lint</code>，在你的練習專案根目錄跑 <code>golangci-lint run ./...</code>，閱讀每一條輸出並嘗試修正（至少修正 2 條）。</li>
+        <li>在 GitHub 找一個小型 Go repo（例如 <code>charmbracelet/bubbletea</code> 的 <code>examples/</code> 目錄），讀其中一個範例，用自己的話說出：package 切分邏輯、error 如何傳遞、有沒有用到 interface 及原因。</li>
+        <li>寫下你認為第 1–2 週還模糊的一個概念，並計畫何時補足（Day 20+ 的練習題可以刻意用到它）。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>kata 不求大，求<b>有測試、有重構、走完完整循環</b>。30 分鐘內能跑通測試就算成功，剩餘時間放在重構與 lint 上。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d14c1"><span class="c-text">用 TDD 完成一個 kata，table-driven test 全部通過</span></li>
+      <li class="check"><input type="checkbox" data-check="d14c2"><span class="c-text">對第 1–2 週的舊 code 補測試後成功重構，<code>go test</code> 保持綠燈</span></li>
+      <li class="check"><input type="checkbox" data-check="d14c3"><span class="c-text">安裝並執行 <code>golangci-lint</code>，讀懂輸出並修正至少 2 條</span></li>
+      <li class="check"><input type="checkbox" data-check="d14c4"><span class="c-text">讀懂一段陌生 Go 程式碼，能說出 package 切分、error 傳遞、interface 用途</span></li>
+      <li class="check"><input type="checkbox" data-check="d14c5"><span class="c-text">寫下仍模糊的概念並訂出補足計畫</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://golangci-lint.run/" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">golangci-lint</div>
+        <div class="r-desc">Go 最主流的 lint 聚合器，官方文件含設定範例與 CI 整合指南</div>
+      </a>
+      <a href="https://staticcheck.dev/" target="_blank" rel="noopener">
+        <div class="r-kind">Tool</div>
+        <div class="r-title">staticcheck</div>
+        <div class="r-desc">Dominik Honnef 維護，針對 Go 常見誤用的進階靜態分析工具</div>
+      </a>
+      <a href="https://go.dev/wiki/CodeReviewComments" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Go Code Review Comments</div>
+        <div class="r-desc">go.dev/wiki 上的 code review 準則，讀懂這份就知道什麼是地道 Go</div>
+      </a>
+      <a href="https://exercism.org/tracks/go" target="_blank" rel="noopener">
+        <div class="r-kind">Practice</div>
+        <div class="r-title">Exercism Go Track</div>
+        <div class="r-desc">有 mentor 回饋的 kata 平台，每題都有標準 Go 解法可參考</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-13.html"><span class="dir">← 上一天</span><span class="pg-title">Day 13 · 測試入門</span></a>
+      <a class="next" href="day-15.html"><span class="dir">下一天 →</span><span class="pg-title">Day 15 · net/http 基礎</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 14 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

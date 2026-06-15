@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 05 · struct 與方法 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-05">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 05</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-04.html">← Day 04</a>
+      <a href="day-06.html">Day 06 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 05 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Go 直覺</span>
+    </div>
+    <h1 class="day-title reveal">struct 與方法</h1>
+    <p class="lede reveal">Go 沒有 class，用 <b>struct</b> + <b>方法</b> + <b>組合（embedding）</b>表達物件——這是與 Python／C# OOP 最大的差異。沒有繼承樹，只有明確的結構組合與 receiver 函式，讀程式碼時一眼看清邏輯流向。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">struct</span>
+      <span class="chip">receiver</span>
+      <span class="chip">embedding</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>定義 <code>struct</code> 並用具名欄位、位置式與 <code>&amp;T{}</code> 三種方式初始化，知道慣例的 <code>NewT</code> 建構函式為何必要。</li>
+      <li>寫出 value receiver（<code>func (t T) M()</code>）與 pointer receiver（<code>func (t *T) M()</code>），說得出何時必須用指標 receiver。</li>
+      <li>用 <b>embedding</b>（內嵌 struct）提升方法，理解這是 Go 取代繼承的方式。</li>
+      <li>加上 <code>struct tag</code>（<code>`json:"name"`</code>），知道它是給 <code>encoding/json</code> 等反射工具讀的後設資料。</li>
+      <li>能說出「組合勝過繼承」在 Go 實踐中的具體意義。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的 class 換一種方式拆開思考——struct 是資料，receiver 函式是行為，兩者分開宣告但緊密連結。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>class Foo: def __init__(self, x): self.x = x</code><small>class 定義資料與行為合在一起</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>type Foo struct { X int }; func NewFoo(x int) *Foo</code><small>struct 只放資料，建構邏輯寫在 New 函式</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>def method(self, ...)</code><small>self 是第一個參數，隱式傳入</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>func (t *T) Method(...)</code><small>receiver 明確宣告在函式名前，可讀可追蹤</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>@dataclass / __repr__</code><small>自動產生 __init__、__repr__ 等</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>struct + tags + Stringer 介面</code><small>無魔術方法，行為用 interface 表達（Day 06）</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>class Dog(Animal): ...</code><small>繼承，繼承樹可層疊</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>type Dog struct { Animal }</code><small>embedding（組合），提升方法但無繼承語義</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>struct 定義與初始化</h3>
+      <p>用 <code>type T struct { ... }</code> 宣告結構。初始化有三種慣用方式——具名欄位最清楚、最推薦；取址字面值 <code>&amp;T{}</code> 直接得到指標；而 <code>func NewT(...) *T</code> 封裝驗證邏輯是 Go 慣例。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">account.py</span></div>
+<pre><span class="k">class</span> <span class="t">BankAccount</span>:
+    <span class="k">def</span> <span class="m">__init__</span>(<span class="k">self</span>, owner: <span class="t">str</span>):
+        <span class="k">self</span>.owner = owner
+        <span class="k">self</span>.balance = <span class="n">0.0</span>
+
+acc = <span class="t">BankAccount</span>(<span class="s">"Alice"</span>)</pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">account.go</span></div>
+<pre><span class="k">type</span> <span class="t">BankAccount</span> <span class="k">struct</span> {
+    Owner   <span class="t">string</span>
+    balance <span class="t">float64</span> <span class="c">// 小寫 = 未匯出</span>
+}
+
+<span class="c">// 慣例建構函式</span>
+<span class="k">func</span> <span class="m">NewBankAccount</span>(owner <span class="t">string</span>) *<span class="t">BankAccount</span> {
+    <span class="k">return</span> &amp;<span class="t">BankAccount</span>{Owner: owner}
+}
+
+acc := <span class="m">NewBankAccount</span>(<span class="s">"Alice"</span>)</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 匯出規則</div>
+        <p>欄位名稱<b>大寫開頭</b>才能被套件外存取（匯出），<b>小寫</b>是套件私有。這等於 Python 的 <code>_balance</code> 慣例，但在 Go 是編譯器強制執行的。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>方法與 receiver：value vs pointer</h3>
+      <p>receiver 寫在函式名前的括號裡。<b>value receiver</b> 拿到副本（唯讀語義）；<b>pointer receiver</b> 拿到原始位址（可修改狀態、避免大型 struct 複製）。同一個型別盡量統一用一種。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">account.go</span></div>
+<pre><span class="c">// pointer receiver：修改狀態</span>
+<span class="k">func</span> (a *<span class="t">BankAccount</span>) <span class="m">Deposit</span>(amount <span class="t">float64</span>) {
+    a.balance += amount
+}
+
+<span class="k">func</span> (a *<span class="t">BankAccount</span>) <span class="m">Withdraw</span>(amount <span class="t">float64</span>) <span class="t">error</span> {
+    <span class="k">if</span> amount &gt; a.balance {
+        <span class="k">return</span> fmt.<span class="m">Errorf</span>(<span class="s">"餘額不足：%.2f"</span>, a.balance)
+    }
+    a.balance -= amount
+    <span class="k">return</span> <span class="k">nil</span>
+}
+
+<span class="c">// value receiver：不改狀態，讀取即可</span>
+<span class="k">func</span> (a <span class="t">BankAccount</span>) <span class="m">Balance</span>() <span class="t">float64</span> {
+    <span class="k">return</span> a.balance
+}</pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ 何時用 pointer receiver</div>
+        <p>三個場景選 pointer receiver：<b>需要修改欄位</b>、struct 很大（避免複製開銷）、需要與 interface 搭配而 interface 變數是指標。通常整個型別統一用指標 receiver 最省事。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>embedding：組合取代繼承</h3>
+      <p>把另一個 struct 的名稱直接列在欄位區（不給名字），稱為<b>內嵌（embedding）</b>。內嵌 struct 的所有匯出方法與欄位都會「提升」到外層，讓外層型別直接呼叫。這不是繼承——沒有多型、沒有 <code>super()</code>，只是方法的提升與組合。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang py">python</span><span class="file">logger.py</span></div>
+<pre><span class="k">class</span> <span class="t">Logger</span>:
+    <span class="k">def</span> <span class="m">log</span>(<span class="k">self</span>, msg: <span class="t">str</span>):
+        <span class="k">print</span>(msg)
+
+<span class="k">class</span> <span class="t">Service</span>(<span class="t">Logger</span>):  <span class="c"># 繼承</span>
+    <span class="k">pass</span>
+
+s = <span class="t">Service</span>()
+s.<span class="m">log</span>(<span class="s">"hello"</span>)  <span class="c"># 繼承而來</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">service.go</span></div>
+<pre><span class="k">type</span> <span class="t">Logger</span> <span class="k">struct</span>{}
+
+<span class="k">func</span> (l <span class="t">Logger</span>) <span class="m">Log</span>(msg <span class="t">string</span>) {
+    fmt.<span class="m">Println</span>(msg)
+}
+
+<span class="k">type</span> <span class="t">Service</span> <span class="k">struct</span> {
+    <span class="t">Logger</span>        <span class="c">// 內嵌，不是繼承</span>
+    Name <span class="t">string</span>
+}
+
+s := <span class="t">Service</span>{Name: <span class="s">"svc"</span>}
+s.<span class="m">Log</span>(<span class="s">"hello"</span>)  <span class="c">// 方法提升</span></pre>
+        </div>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>struct tags：後設資料</h3>
+      <p>Struct tag 是緊接在欄位型別後的<b>反引號字串</b>，供 <code>reflect</code> 套件及 <code>encoding/json</code>、<code>database/sql</code> 等讀取。它對 Go 執行期沒有任何語義影響——純粹是後設資料。Day 12 會大量用到。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">user.go</span></div>
+<pre><span class="k">type</span> <span class="t">User</span> <span class="k">struct</span> {
+    ID       <span class="t">int</span>    <span class="s">`json:"id"`</span>
+    Name     <span class="t">string</span> <span class="s">`json:"name"`</span>
+    Password <span class="t">string</span> <span class="s">`json:"-"`</span>         <span class="c">// 序列化時略過</span>
+    Email    <span class="t">string</span> <span class="s">`json:"email,omitempty"`</span> <span class="c">// 空值時省略</span>
+}
+
+<span class="c">// encoding/json 讀 tag，自動序列化</span>
+u := <span class="t">User</span>{ID: <span class="n">1</span>, Name: <span class="s">"Alice"</span>}
+data, _ := json.<span class="m">Marshal</span>(u)
+<span class="c">// {"id":1,"name":"Alice"}</span></pre>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p><b>組合勝過繼承</b>——Go 用內嵌與小 interface 取代繼承樹。這讓程式碼的依賴關係平坦、可測試，改動時影響範圍明確，不用擔心深層繼承帶來的意外副作用。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>定義 <code>BankAccount</code> struct（<code>Owner string</code>、未匯出 <code>balance float64</code>），寫 <code>NewBankAccount</code> 建構函式。</li>
+        <li>加上 pointer receiver 方法 <code>Deposit</code>、<code>Withdraw</code>（回傳 <code>error</code>，餘額不足時回傳錯誤）、value receiver <code>Balance</code>。</li>
+        <li>定義 <code>Logger</code> struct 含 <code>Log(msg string)</code> 方法，再定義 <code>AuditAccount</code> 用 embedding 組合 <code>BankAccount</code> 與 <code>Logger</code>，每次 Deposit 後自動呼叫 <code>Log</code>。</li>
+        <li>在 <code>BankAccount</code> 加上 json tag（<code>owner</code>、<code>balance</code> 加 <code>omitempty</code>），用 <code>json.Marshal</code> 印出結果，觀察欄位名稱與小寫欄位是否出現。</li>
+        <li>故意使用 value receiver 呼叫 <code>Deposit</code>（先把 receiver 改成 value），觀察 balance 沒有被修改，理解為何需要 pointer receiver。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>若 <code>Withdraw</code> 需要回傳 <code>error</code>，記得 <code>import "fmt"</code> 並用 <code>fmt.Errorf</code>；呼叫端一定要 <code>if err != nil</code>，否則 Go 編譯器不會報錯但 linter 會抱怨。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d5c1"><span class="c-text">能定義 struct 並用具名欄位與 &amp;T{} 兩種方式初始化</span></li>
+      <li class="check"><input type="checkbox" data-check="d5c2"><span class="c-text">說得出 value receiver 與 pointer receiver 的差異與選用時機</span></li>
+      <li class="check"><input type="checkbox" data-check="d5c3"><span class="c-text">用 embedding 組合兩個 struct 並成功呼叫提升的方法</span></li>
+      <li class="check"><input type="checkbox" data-check="d5c4"><span class="c-text">加上 json tag 並用 json.Marshal 驗證序列化結果</span></li>
+      <li class="check"><input type="checkbox" data-check="d5c5"><span class="c-text">能解釋「組合勝過繼承」在 Go 中的實際意義</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/doc/effective_go#methods" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Effective Go · Methods</div>
+        <div class="r-desc">pointer vs value receiver 的選用原則，官方最權威說明</div>
+      </a>
+      <a href="https://go.dev/doc/effective_go#embedding" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">Effective Go · Embedding</div>
+        <div class="r-desc">內嵌的語義、限制與最佳實踐</div>
+      </a>
+      <a href="https://go.dev/tour/methods/1" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">A Tour of Go · Methods</div>
+        <div class="r-desc">瀏覽器即練的互動範例，method / pointer receiver 一節</div>
+      </a>
+      <div class="res-item">
+        <div class="r-kind">Tip</div>
+        <div class="r-title">go doc encoding/json</div>
+        <div class="r-desc">在終端機執行 <code>go doc encoding/json Marshal</code> 直接看 tag 格式說明，不用查網路</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-04.html"><span class="dir">← 上一天</span><span class="pg-title">Day 04 · slice、map 與複合型別</span></a>
+      <a class="next" href="day-06.html"><span class="dir">下一天 →</span><span class="pg-title">Day 06 · interface</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 05 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>

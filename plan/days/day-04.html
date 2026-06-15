@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Day 04 · slice、map 與複合型別 — Python → Go 30 天</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body data-checkkey="golang30-day-04">
+
+<nav class="topnav">
+  <div class="wrap">
+    <div class="crumb">
+      <a href="../index.html">30 天計畫</a>
+      <span class="sep">/</span>
+      <span>Week 1 · 語言核心</span>
+      <span class="sep">/</span>
+      <b>Day 04</b>
+    </div>
+    <div class="pager-mini">
+      <a href="day-03.html">← Day 03</a>
+      <a href="day-05.html">Day 05 →</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero compact">
+  <div class="wrap">
+    <div class="term reveal">
+      <span class="dot"></span>
+      <span class="day-badge">DAY 04 / 30</span>
+      <span class="week-pill">Week 1 · 建立 Go 直覺</span>
+    </div>
+    <h1 class="day-title reveal">slice、map 與複合型別</h1>
+    <p class="lede reveal"><b>slice</b> 是 Go 最常用也最多陷阱的型別；理解 <b>len/cap</b> 與底層陣列能省下大量 debug 時間。<b>map</b> 的 comma-ok 慣用法則讓你安全判斷 key 是否存在，不再像 Python 的 <code>KeyError</code> 那樣措手不及。</p>
+    <div class="chips reveal">
+      <span class="chip">⏱ 1.5–2 hr</span>
+      <span class="chip">slice</span>
+      <span class="chip">map</span>
+      <span class="chip">range</span>
+    </div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Objectives · 今日目標</div>
+    <h2 class="reveal">做完今天，你能…</h2>
+    <ul class="goals reveal">
+      <li>分清 <b>array</b>（定長）與 <b>slice</b>（動態視窗），說出 <code>len</code> 與 <code>cap</code> 的差異，知道 <code>append</code> 在何時觸發重新配置。</li>
+      <li>用 <code>make([]T, len, cap)</code> 預配置空間，避免頻繁 <code>append</code> 造成多次記憶體複製。</li>
+      <li>正確使用 <code>map</code> 的 comma-ok 慣用法（<code>v, ok := m[k]</code>）判斷 key 是否存在，以及 <code>delete</code> 刪除條目。</li>
+      <li>用 <code>copy</code> 或三索引切片避免兩個 slice 共享底層陣列造成的意外修改。</li>
+      <li>理解 <code>range</code> 在 slice 上給的 value 是<b>複本</b>，在 map 上迭代是<b>無序</b>的。</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Translate · 先翻譯</div>
+    <h2 class="reveal">用你已經會的對應過去</h2>
+    <p class="section-sub reveal">Python 的 list 與 dict 幾乎每天在用；Go 對應的 slice 與 map 有幾個陷阱必須先知道。</p>
+    <div class="map">
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>xs = [1, 2, 3]</code><small>list，動態型別元素</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>xs := []int{1, 2, 3}</code><small>slice，元素型別固定</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>d = {"a": 1, "b": 2}</code><small>dict 字面量</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>m := map[string]int{"a": 1, "b": 2}</code><small>map 字面量，key 與 value 型別固定</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>s[a:b]</code><small>切片語法</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>s[a:b]</code><small>語法相同，但共享底層陣列（不像 Python list 是複本）</small></div>
+      </div>
+      <div class="map-row reveal">
+        <div class="cell py"><span class="tag">Python</span><code>if k in d:</code><small>成員測試</small></div>
+        <div class="map-arrow">→</div>
+        <div class="cell go"><span class="tag">Go</span><code>v, ok := m[k]</code><small>comma-ok；ok 為 false 表示 key 不存在，v 是零值</small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow reveal">Concepts · 核心概念</div>
+    <h2 class="reveal">今天的關鍵點</h2>
+
+    <div class="concept reveal">
+      <h3><span class="ix">01</span>array vs slice</h3>
+      <p><b>array</b> 長度是型別的一部分（<code>[3]int</code> 與 <code>[4]int</code> 是不同型別），值語義，傳遞時整個複製。<b>slice</b> 是輕量的「視窗」：內含指向底層陣列的指標、長度 <code>len</code> 與容量 <code>cap</code>。絕大多數情況用 slice，array 留給需要固定大小的場合（如密碼學 hash）。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">array_slice.go</span></div>
+<pre><span class="c">// array：長度固定，型別的一部分</span>
+<span class="k">var</span> arr [<span class="n">3</span>]<span class="t">int</span> = [<span class="n">3</span>]<span class="t">int</span>{<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>}
+
+<span class="c">// slice：三種建立方式</span>
+s1 := []<span class="t">int</span>{<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>}          <span class="c">// 字面量</span>
+s2 := <span class="m">make</span>([]<span class="t">int</span>, <span class="n">3</span>)          <span class="c">// 長度 3、容量 3，零值填充</span>
+s3 := <span class="m">make</span>([]<span class="t">int</span>, <span class="n">0</span>, <span class="n">8</span>)       <span class="c">// 長度 0、容量 8（預配置）</span>
+
+fmt.<span class="m">Printf</span>(<span class="s">"len=%d cap=%d\n"</span>, <span class="m">len</span>(s1), <span class="m">cap</span>(s1)) <span class="c">// len=3 cap=3</span>
+fmt.<span class="m">Printf</span>(<span class="s">"len=%d cap=%d\n"</span>, <span class="m">len</span>(s3), <span class="m">cap</span>(s3)) <span class="c">// len=0 cap=8</span>
+
+<span class="c">// 切片語法（與底層陣列共享！）</span>
+a := []<span class="t">int</span>{<span class="n">0</span>, <span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>}
+b := a[<span class="n">1</span>:<span class="n">3</span>]   <span class="c">// [1 2]，共享 a 的底層陣列</span>
+b[<span class="n">0</span>] = <span class="n">99</span>
+fmt.<span class="m">Println</span>(a) <span class="c">// [0 99 2 3 4]  ← a 也被改了！</span>
+_ = arr
+_ = s2</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">02</span>append 與 cap：底層共享的陷阱</h3>
+      <p><code>append</code> 在 cap 足夠時直接擴展、不複製；cap 不足時<b>配置新底層陣列、cap 大約翻倍</b>，回傳的是指向新陣列的 slice。若你把 slice 傳給函式再 <code>append</code>，呼叫端的 slice 可能看不到新元素——因為已經換了底層陣列。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">append_cap.go</span></div>
+<pre>s := <span class="m">make</span>([]<span class="t">int</span>, <span class="n">0</span>, <span class="n">4</span>)
+fmt.<span class="m">Printf</span>(<span class="s">"len=%d cap=%d\n"</span>, <span class="m">len</span>(s), <span class="m">cap</span>(s)) <span class="c">// 0 4</span>
+
+s = <span class="m">append</span>(s, <span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>)
+fmt.<span class="m">Printf</span>(<span class="s">"len=%d cap=%d\n"</span>, <span class="m">len</span>(s), <span class="m">cap</span>(s)) <span class="c">// 4 4</span>
+
+s = <span class="m">append</span>(s, <span class="n">5</span>) <span class="c">// cap 不足 → 重新配置</span>
+fmt.<span class="m">Printf</span>(<span class="s">"len=%d cap=%d\n"</span>, <span class="m">len</span>(s), <span class="m">cap</span>(s)) <span class="c">// 5 8（新 cap 約翻倍）</span>
+
+<span class="c">// 用 copy 避免兩個 slice 共享底層</span>
+orig := []<span class="t">int</span>{<span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>}
+safe := <span class="m">make</span>([]<span class="t">int</span>, <span class="m">len</span>(orig))
+<span class="m">copy</span>(safe, orig)  <span class="c">// safe 有自己的底層陣列</span>
+safe[<span class="n">0</span>] = <span class="n">99</span>
+fmt.<span class="m">Println</span>(orig) <span class="c">// [1 2 3]  ← 不受影響</span>
+fmt.<span class="m">Println</span>(safe) <span class="c">// [99 2 3]</span>
+
+<span class="c">// 三索引切片限制 cap，避免意外共享</span>
+a := []<span class="t">int</span>{<span class="n">0</span>, <span class="n">1</span>, <span class="n">2</span>, <span class="n">3</span>, <span class="n">4</span>}
+b := a[<span class="n">1</span>:<span class="n">3</span>:<span class="n">3</span>]  <span class="c">// [low:high:max]，cap = max-low = 2</span>
+<span class="c">// 對 b append 時，cap 一開始就不足，強制重新配置</span>
+b = <span class="m">append</span>(b, <span class="n">99</span>)
+fmt.<span class="m">Println</span>(a) <span class="c">// [0 1 2 3 4]  ← a 不受影響</span></pre>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ slice 作為參數：共享底層 vs append 不影響呼叫端</div>
+        <p>把 slice 傳入函式時，函式<b>能修改底層元素</b>（共享指標），但若函式內部 <code>append</code> 觸發重新配置，<b>呼叫端的 slice 不會跟著變長</b>——因為 slice header（指標+len+cap）是值傳遞。若要讓 append 結果回傳給呼叫端，請讓函式<b>回傳新 slice</b>，或傳遞 <code>*[]T</code>。</p>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">03</span>map：comma-ok 與 delete</h3>
+      <p>Go 的 <code>map</code> 必須用 <code>make</code> 或字面量初始化，對 <code>nil</code> map 寫入會 panic。存取不存在的 key 不報錯，回傳 value 型別的<b>零值</b>——這正是要用 comma-ok 判斷的理由。<code>map</code> 本身不保證迭代順序。</p>
+      <div class="code">
+        <div class="code-head"><span class="lang go">go</span><span class="file">map.go</span></div>
+<pre><span class="c">// 初始化</span>
+scores := <span class="m">make</span>(<span class="k">map</span>[<span class="t">string</span>]<span class="t">int</span>)
+scores[<span class="s">"Alice"</span>] = <span class="n">95</span>
+scores[<span class="s">"Bob"</span>]   = <span class="n">80</span>
+
+<span class="c">// 字面量初始化</span>
+m := <span class="k">map</span>[<span class="t">string</span>]<span class="t">int</span>{
+    <span class="s">"a"</span>: <span class="n">1</span>,
+    <span class="s">"b"</span>: <span class="n">2</span>,
+}
+
+<span class="c">// 存取：未存在的 key 回傳零值（不 panic）</span>
+x := scores[<span class="s">"Carol"</span>] <span class="c">// x == 0，不是錯誤</span>
+
+<span class="c">// comma-ok：安全判斷 key 是否存在</span>
+v, ok := scores[<span class="s">"Alice"</span>]
+<span class="k">if</span> !ok {
+    fmt.<span class="m">Println</span>(<span class="s">"Alice not found"</span>)
+} <span class="k">else</span> {
+    fmt.<span class="m">Println</span>(<span class="s">"Alice:"</span>, v)
+}
+
+<span class="c">// 刪除</span>
+<span class="m">delete</span>(scores, <span class="s">"Bob"</span>)
+
+<span class="c">// 統計字數（map 實際應用）</span>
+words := []<span class="t">string</span>{<span class="s">"go"</span>, <span class="s">"is"</span>, <span class="s">"great"</span>, <span class="s">"go"</span>, <span class="s">"go"</span>}
+freq := <span class="m">make</span>(<span class="k">map</span>[<span class="t">string</span>]<span class="t">int</span>)
+<span class="k">for</span> _, w := <span class="k">range</span> words {
+    freq[w]++ <span class="c">// 不存在時零值 0 + 1 = 1，安全</span>
+}
+fmt.<span class="m">Println</span>(freq) <span class="c">// map[go:3 great:1 is:1]</span>
+_ = x
+_ = m</pre>
+      </div>
+    </div>
+
+    <div class="concept reveal">
+      <h3><span class="ix">04</span>range 的行為細節</h3>
+      <p><code>range</code> 在不同型別上的行為略有差異，最重要的兩點：range slice 的 <code>value</code> 是<b>元素的複本</b>（修改 <code>v</code> 不影響原 slice）；range map 的順序<b>每次執行都可能不同</b>（Go 刻意隨機化以防止程式依賴特定順序）。</p>
+      <div class="compare">
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">range_slice.go</span></div>
+<pre>nums := []<span class="t">int</span>{<span class="n">10</span>, <span class="n">20</span>, <span class="n">30</span>}
+
+<span class="c">// v 是複本，修改不影響 nums</span>
+<span class="k">for</span> _, v := <span class="k">range</span> nums {
+    v *= <span class="n">2</span>  <span class="c">// 無效</span>
+}
+fmt.<span class="m">Println</span>(nums) <span class="c">// [10 20 30]</span>
+
+<span class="c">// 要修改元素：用 index</span>
+<span class="k">for</span> i := <span class="k">range</span> nums {
+    nums[i] *= <span class="n">2</span>
+}
+fmt.<span class="m">Println</span>(nums) <span class="c">// [20 40 60]</span></pre>
+        </div>
+        <div class="code">
+          <div class="code-head"><span class="lang go">go</span><span class="file">range_map.go</span></div>
+<pre>m := <span class="k">map</span>[<span class="t">string</span>]<span class="t">int</span>{
+    <span class="s">"a"</span>: <span class="n">1</span>, <span class="s">"b"</span>: <span class="n">2</span>, <span class="s">"c"</span>: <span class="n">3</span>,
+}
+
+<span class="c">// 每次執行順序可能不同</span>
+<span class="k">for</span> k, v := <span class="k">range</span> m {
+    fmt.<span class="m">Printf</span>(<span class="s">"%s=%d\n"</span>, k, v)
+}
+
+<span class="c">// 需要有序：先排 key</span>
+<span class="k">import</span> <span class="s">"sort"</span>
+keys := <span class="m">make</span>([]<span class="t">string</span>, <span class="n">0</span>, <span class="m">len</span>(m))
+<span class="k">for</span> k := <span class="k">range</span> m { keys = <span class="m">append</span>(keys, k) }
+sort.<span class="m">Strings</span>(keys)
+<span class="k">for</span> _, k := <span class="k">range</span> keys {
+    fmt.<span class="m">Printf</span>(<span class="s">"%s=%d\n"</span>, k, m[k])
+}</pre>
+        </div>
+      </div>
+      <div class="note">
+        <div class="n">ⓘ range string 給 rune，不是 byte</div>
+        <p><code>for i, r := range s</code> 中，<code>i</code> 是<b>位元組索引</b>（所以不一定連續 +1），<code>r</code> 是 <code>rune</code>（Unicode code point）。若要逐位元組迭代，改用 <code>for i := 0; i &lt; len(s); i++</code>。</p>
+      </div>
+    </div>
+
+    <div class="keynote reveal">
+      <h3>// 一句話心法</h3>
+      <p>Python 的 list 切片永遠是複本，Go 的 slice 切片<b>共享底層陣列</b>——這個設計讓 Go 的資料處理效率極高，但也是新手最常踩的坑。記住一條規則：<b>只要你把 slice 傳出去或切片後存入另一個變數，就要想一下底層是否共享、是否需要 copy</b>。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow cyan reveal">Practice · 動手練習</div>
+    <h2 class="reveal">今天一定要親手做</h2>
+    <div class="exercise reveal">
+      <div class="x-label">▶ 任務</div>
+      <ol>
+        <li>用 <code>append</code> 逐步增加元素，每次印出 <code>len</code> 與 <code>cap</code>，觀察 cap 在何時翻倍（提示：從 cap=1 開始，append 到 16 個元素，記錄每次 cap 變化）。</li>
+        <li>建立 slice <code>a := []int{1, 2, 3, 4, 5}</code>，從中切出 <code>b := a[1:3]</code>，修改 <code>b[0]</code>，印出 <code>a</code>，確認 <code>a</code> 被影響；再用 <code>copy</code> 建立真正獨立的副本，驗證修改副本不影響原始 slice。</li>
+        <li>用 <code>map[string]int</code> 統計一段英文句子裡每個單字出現的次數（用 <code>strings.Fields</code> 切詞），並用 comma-ok 查詢某個特定單字是否在句子裡。</li>
+        <li>示範對 <code>nil</code> map 讀取（不 panic，回傳零值）與寫入（panic），再用 <code>make</code> 修正。</li>
+      </ol>
+      <div class="hint"><b>提示：</b>用 <code>fmt.Printf("%p\n", &amp;s[0])</code> 可以印出 slice 底層陣列的起始位址，幫助你「看見」兩個 slice 是否共享同一塊記憶體。</div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow green reveal">Self-check · 自我檢核</div>
+    <h2 class="reveal">勾完代表今天過關</h2>
+    <p class="section-sub reveal">勾選會自動記住（存在這台瀏覽器）。</p>
+    <ul class="checks reveal">
+      <li class="check"><input type="checkbox" data-check="d4c1"><span class="c-text">能說出 <code>len</code> 與 <code>cap</code> 的差異，以及 <code>append</code> 何時觸發重新配置</span></li>
+      <li class="check"><input type="checkbox" data-check="d4c2"><span class="c-text">親手示範切片共享底層陣列的副作用，並用 <code>copy</code> 解決</span></li>
+      <li class="check"><input type="checkbox" data-check="d4c3"><span class="c-text">能用 comma-ok（<code>v, ok := m[k]</code>）安全判斷 map key 是否存在</span></li>
+      <li class="check"><input type="checkbox" data-check="d4c4"><span class="c-text">理解 range slice 的 value 是複本，要修改元素須用 index 存取</span></li>
+      <li class="check"><input type="checkbox" data-check="d4c5"><span class="c-text">能解釋為何 range map 順序不固定，以及需要有序時該怎麼做</span></li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="eyebrow amber reveal">Resources · 延伸資源</div>
+    <h2 class="reveal">想深入再看</h2>
+    <div class="res reveal">
+      <a href="https://go.dev/blog/slices-intro" target="_blank" rel="noopener">
+        <div class="r-kind">Blog</div>
+        <div class="r-title">Go Slices: usage and internals</div>
+        <div class="r-desc">官方 blog 深入解析 slice 的三欄結構（ptr/len/cap）與 append 行為，必讀</div>
+      </a>
+      <a href="https://go.dev/tour/moretypes/7" target="_blank" rel="noopener">
+        <div class="r-kind">Interactive</div>
+        <div class="r-title">A Tour of Go — More Types</div>
+        <div class="r-desc">slice、map、range 互動練習，含 nil slice 與 make 習題</div>
+      </a>
+      <a href="https://pkg.go.dev/slices" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">pkg.go.dev/slices</div>
+        <div class="r-desc">Go 1.21+ 標準庫，Contains/Index/Sort/Reverse 等常用操作，不用自己寫</div>
+      </a>
+      <a href="https://pkg.go.dev/maps" target="_blank" rel="noopener">
+        <div class="r-kind">Docs</div>
+        <div class="r-title">pkg.go.dev/maps</div>
+        <div class="r-desc">Go 1.21+ 標準庫，Keys/Values/Clone/Copy，map 常用操作一次到位</div>
+      </a>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="pager">
+      <a href="day-03.html"><span class="dir">← 上一天</span><span class="pg-title">Day 03 · 流程控制與函式</span></a>
+      <a class="next" href="day-05.html"><span class="dir">下一天 →</span><span class="pg-title">Day 05 · struct 與方法</span></a>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span style="color:var(--green)">✓ day 04 ready</span> · <a href="../index.html">回到 30 天總覽</a> &nbsp;<span class="blink">▌</span>
+  </div>
+</footer>
+
+<script src="../assets/app.js"></script>
+</body>
+</html>
